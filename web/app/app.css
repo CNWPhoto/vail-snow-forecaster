@@ -44,6 +44,7 @@ details.fold > summary::after { content: '+'; color: var(--muted); font: 500 17p
 details.fold[open] > summary::after { content: '\2013'; }
 details.fold > :last-child { margin-bottom: 12px; }
 details.fold > h3:first-of-type { margin-top: 4px; }
+details.fold > summary small { margin-left: auto; font-weight: 400; font-size: 12.5px; color: var(--muted); text-align: right; }
 .clear { background: none; border: 1px solid var(--line); border-radius: 4px; padding: 3px 9px; color: var(--muted); cursor: pointer; font-size: 12px; float: right; }
 
 .groupname { font: 600 12px var(--body); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); padding: 14px 22px 4px; }
@@ -77,6 +78,24 @@ details.fold > h3:first-of-type { margin-top: 4px; }
 .pointhead { font: 800 54px/.9 var(--display); margin: 2px 0 2px; }
 .pointhead small { font: 600 20px var(--display); color: var(--muted); }
 svg.chart { width: 100%; height: 120px; display: block; margin-top: 8px; }
+
+/* ---- weather ---- */
+.wx h2 { margin-bottom: 0; }
+.wx h2 small { font: 500 12px var(--body); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-left: 6px; }
+.wx .tiles .n small { font: 600 13px var(--display); color: var(--muted); }
+.wx .tiles .n .arrow { margin-right: 4px; color: var(--snow); vertical-align: 1px; }
+.wx .kv { margin: 10px 0 0; font-size: 13px; }
+.wx .kv .arrow, table.hrs .arrow { color: var(--muted); }
+.wx .folds { margin-top: 12px; }
+.wx h3 { margin-top: 22px; }
+svg.hours { width: 100%; height: auto; display: block; margin: 12px 0 4px; overflow: visible; touch-action: pan-y; }
+svg.hours .hit { cursor: crosshair; }
+.read { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; min-height: 56px; font-size: 12.5px; }
+#wxRead b { display: block; font: 600 14.5px var(--display); letter-spacing: .04em; text-transform: uppercase; }
+#wxRead span { color: var(--muted); }
+.read .clear { flex: none; float: none; margin-top: 2px; white-space: nowrap; }
+table.hrs td { white-space: nowrap; }
+table.hrs th { white-space: normal; vertical-align: bottom; line-height: 1.25; }
 
 /* ---- plan and score ---- */
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; padding: 3px; margin: 12px 22px 2px; }
@@ -169,12 +188,37 @@ table.days tr.sum td { border-top: 2px solid var(--line); color: var(--text); }
 .group { display: flex; background: rgba(11, 22, 34, .9); border: 1px solid var(--line); border-radius: 6px; padding: 3px; backdrop-filter: blur(8px); pointer-events: auto; }
 .group button { background: none; border: 0; padding: 6px 11px; border-radius: 4px; font-weight: 500; white-space: nowrap; cursor: pointer; color: var(--muted); }
 .group button[aria-pressed="true"] { background: var(--text); color: var(--ink); }
-#scrub { display: flex; align-items: center; gap: 10px; max-width: 100%; pointer-events: auto; background: rgba(11, 22, 34, .9);
-  border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; backdrop-filter: blur(8px); }
-#scrub[hidden] { display: none; }
-#play { background: var(--signal); border: 0; border-radius: 50%; width: 28px; height: 28px; color: #111; cursor: pointer; font-size: 11px; }
-#slider { width: 220px; accent-color: var(--signal); }
-#scrubLabel { font: 600 16px var(--display); letter-spacing: .05em; min-width: 132px; }
+/* hour by hour: a bar for each hour's snow, with the slider's thumb riding along their baseline */
+#scrub { display: flex; flex-direction: column; gap: 2px; width: 460px; max-width: 100%; pointer-events: auto; background: rgba(11, 22, 34, .92);
+  border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px 9px; backdrop-filter: blur(8px); }
+#scrubTop { display: flex; align-items: center; gap: 10px; }
+#play { flex: none; background: var(--signal); border: 0; border-radius: 50%; width: 28px; height: 28px; color: #111; cursor: pointer; font-size: 11px; }
+#scrubLabel { display: flex; align-items: baseline; gap: 9px; font: 600 18px var(--display); letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
+#scrubLabel small { font: 400 11.5px var(--body); letter-spacing: 0; text-transform: none; color: var(--muted); }
+#track { position: relative; height: 84px; cursor: pointer; touch-action: none; }
+#strip { position: absolute; left: 7px; right: 7px; top: 18px; height: 42px; border-bottom: 1px solid rgba(255, 255, 255, .25); }      /* 7px: half the thumb, so bar and thumb line up */
+#strip i { position: absolute; bottom: 0; transform: translateX(-50%); padding: 0 .5px; background: #4689dc; background-clip: content-box; }
+#strip i.hi { background-color: rgba(134, 182, 239, .3); }
+#strip i.even { opacity: .45; }
+#strip b { position: absolute; top: -8px; bottom: -22px; width: 1px; background: rgba(255, 255, 255, .16); }
+#strip u, #strip s span { position: absolute; top: calc(100% + 10px); font-size: 10.5px; line-height: 1; color: var(--muted); text-decoration: none; white-space: nowrap; }
+#strip u { margin-left: 4px; }
+#strip em { position: absolute; transform: translate(-50%, -3px); font: 600 10.5px/1 var(--body); color: var(--text); white-space: nowrap; }
+#strip em.l { transform: translate(-3px, -3px); }
+#strip em.r { transform: translate(calc(-100% + 3px), -3px); }
+#strip s { position: absolute; top: -8px; bottom: 0; border-left: 1px dashed var(--muted); }
+#strip s span { left: 0; transform: translateX(-50%); color: var(--text); }
+#strip .dim { position: absolute; top: -18px; bottom: 0; left: var(--at, 100%); right: -7px; background: rgba(11, 22, 34, .62); pointer-events: none; }
+#strip .at { position: absolute; top: -8px; bottom: 0; left: var(--at, 100%); width: 1.5px; margin-left: -1px; background: var(--signal); }
+#slider { position: absolute; left: 0; top: 52px; width: 100%; height: 16px; margin: 0; background: none; -webkit-appearance: none; appearance: none; cursor: grab; }
+#slider::-webkit-slider-runnable-track { height: 16px; background: none; }
+#slider::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: 1px; border-radius: 50%; background: var(--signal); border: 2px solid var(--ink); }
+#slider::-moz-range-track { height: 16px; background: none; }
+#slider::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; background: var(--signal); border: 2px solid var(--ink); }
+#scrubNow { display: flex; flex-wrap: wrap; gap: 1px 14px; min-height: 19px; font-size: 12.5px; }
+#scrubNow span:first-child { font-weight: 600; }
+.arrow { vertical-align: -1px; }
+.nb { white-space: nowrap; }
 
 #daybar { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 #daybar[hidden] { display: none; }
@@ -219,8 +263,8 @@ table.days tr.sum td { border-top: 2px solid var(--line); color: var(--text); }
   .group button { padding: 7px 10px; }
   #layerName { display: none; }
   #layerBtn { padding: 0 11px; }
-  #scrub { align-self: stretch; }
-  #slider { flex: 1; width: auto; }
+  #scrub { align-self: stretch; width: auto; padding: 7px 10px 8px; }
+  #tabs button { font-size: 13.5px; letter-spacing: .02em; }
   #corner { display: contents; }                 /* on a phone the legend rides on the top edge of the sheet, on the left, clear of the mountain */
   #legend { position: fixed; z-index: 3; left: 8px; bottom: calc(var(--sheet) + 8px); padding: 6px 8px 5px; transition: bottom .25s ease; }
   #legend .sw span, #legend .lb span { width: 28px; }

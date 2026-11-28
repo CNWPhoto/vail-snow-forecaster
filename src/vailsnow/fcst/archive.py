@@ -136,6 +136,28 @@ def fetch_gfs(run: pd.Timestamp) -> str:
     return "done"
 
 
+GFS_STEP_FIELDS = ("u600", "v600", "t700")
+
+
+def fetch_gfs_steps(run: pd.Timestamp, first: int = 24, last: int = 72, step: int = 3) -> str:
+    """Free-air wind and 700 mb temperature every three hours, for the hour-by-hour page beyond HRRR's reach.
+    Kept apart from the main GFS file, which the forecast model reads and whose contents must not shift."""
+    p = path("gfs_steps", run)
+    if p.exists():
+        return "have"
+    out: dict[str, np.ndarray] = {}
+    for sub in ("atmos/", ""):
+        base = f"{GFS}/gfs.{run:%Y%m%d}/{run:%H}/{sub}gfs.t{run:%H}z.pgrb2.0p25.f"
+        for f in range(first, last + 1, step):
+            _collect(f"{base}{f:03d}", {f"{k}_{f:03d}": GFS_LEVEL_FIELDS[k] for k in GFS_STEP_FIELDS}, out)
+        if out:
+            break
+    if not any(k.startswith("u600") for k in out):
+        return "absent"                             # not saved: a later build may find it
+    _save(p, out)
+    return "done"
+
+
 def fetch_gefs(run: pd.Timestamp, last: int = 72) -> str:
     """Ensemble mean and standard deviation of six-hour precipitation out to `last` hours (0.5 degree).
     The live forecast asks for 168 h for its outlook and keeps that in a file of its own."""
