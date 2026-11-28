@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
-<link href="app.css?v=20261126b" rel="stylesheet">
+<link href="app.css?v=20261128a" rel="stylesheet">
 </head>
 <body>
 <div id="map" aria-label="Snow forecast map"></div>
@@ -38,10 +38,17 @@
   </div>
   <!-- the day buttons and the hour slider sit under the rows above, however many lines those wrap to -->
   <div id="daybar" class="group" role="group" aria-label="Day" hidden></div>
+  <!-- hour by hour: the bars are the snow falling each hour, so the storm's waves show before the slider moves -->
   <div id="scrub" hidden>
-    <button id="play" aria-label="Play">&#9654;</button>
-    <input id="slider" type="range" min="0" max="11" step="1" value="11" aria-label="Hours into the forecast">
-    <output id="scrubLabel"></output>
+    <div id="scrubTop">
+      <button id="play" aria-label="Play">&#9654;</button>
+      <output id="scrubLabel"></output>
+    </div>
+    <div id="track">
+      <div id="strip" aria-hidden="true"></div>
+      <input id="slider" type="range" min="1" max="72" step="1" value="72" aria-label="Hours into the forecast">
+    </div>
+    <div id="scrubNow"></div>
   </div>
 </header>
 
@@ -55,6 +62,7 @@
   </div>
   <nav id="tabs" role="tablist">
     <button role="tab" data-tab="zones" aria-selected="true">Zones</button>
+    <button role="tab" data-tab="wx" aria-selected="false">Weather</button>
     <button role="tab" data-tab="ten" aria-selected="false">10 day</button>
     <button role="tab" data-tab="why" aria-selected="false">Why</button>
     <button role="tab" data-tab="score" aria-selected="false">Score</button>
@@ -62,6 +70,7 @@
     <button role="tab" data-tab="point" id="tabPoint" aria-selected="false" hidden>Point</button>
   </nav>
   <section id="tab-zones" class="tab"></section>
+  <section id="tab-wx" class="tab" hidden></section>
   <section id="tab-ten" class="tab" hidden></section>
   <section id="tab-why" class="tab" hidden></section>
   <section id="tab-point" class="tab" hidden></section>
@@ -74,6 +83,6 @@
 </div>
 
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="app.js?v=20261126b"></script>
+<script src="app.js?v=20261128a"></script>
 </body>
 </html>

@@ -8,6 +8,7 @@ applied on the 30 m grid, and the results are written as static files the map re
     zones.json     one card per zone: likely total and range, by layer and time window
     why.json       the plain-English explanation and the closest past days
     grid.json      a 60 m grid of every layer, for tap-anywhere point forecasts
+    hourly.json    snow, temperature and wind for each of the 72 hours (see hourly.py)
     contours/      filled bands and contour lines per layer and window, plus 6-hourly frames
 """
 from __future__ import annotations
@@ -387,6 +388,15 @@ def build(run: pd.Timestamp | None = None, name: str | None = None, resort: Reso
         lifts = {"available": False, "days": [], "lifts": [], "error": f"{type(e).__name__}: {e}"}
     _write(out / "lifts.json", lifts)
 
+    # hour by hour: snow, temperature and wind, for the Weather tab and the slider's timeline
+    try:
+        from . import hourly
+        _write(out / "hourly.json", hourly.build(resort, run, shares, [float(np.median(snow[d])) for d in range(3)], [float(np.median(high[d])) for d in range(3)],
+                                                 {"base": base_elev, "mid": gauge_elev, "ridge": ridge_elev}))
+        has_hourly = True
+    except Exception as e:                       # extra downloads again: the map must not depend on them
+        has_hourly = f"not built: {type(e).__name__}: {e}"
+
     # point grid at 60 m: only the cells inside the ski area are stored
     step = 2
     thin_inside = grid.block_mean(np.where(inside, 1.0, np.nan), step)
@@ -414,12 +424,12 @@ def build(run: pd.Timestamp | None = None, name: str | None = None, resort: Reso
             "bins": {"edges_in": list(contours.BINS_IN), "labels": list(contours.LABELS)},
             "density": {"edges": list(DENSITY_EDGES), "labels": list(DENSITY_LABELS)},
             "days": [{k: v for k, v in s.items() if k not in ("features", "gauge", "raw_in")} for s in summary],
-            "hourly_curve_in": [round(float(v), 2) for v in curve], "outlook": [], "median_total_in": total,
+            "hourly_curve_in": [round(float(v), 2) for v in curve], "hourly": has_hourly is True, "outlook": [], "median_total_in": total,
             "notes": verification_notes()}
     _write(out / "meta.json", meta)
     index_runs()
     result = {"run": run.isoformat(), "out": str(out), "days": len(live_days), "contour_features": sizes,
-              "median_72h_in": total["72"]["likely"], "max_72h_in": round(float(cum[72]["fallen"].max()), 1)}
+              "median_72h_in": total["72"]["likely"], "max_72h_in": round(float(cum[72]["fallen"].max()), 1), "hourly": has_hourly}
     # log the forecast before the answer is known, then score everything the gauge has now reported
     from ..extras import scorecard
     try:

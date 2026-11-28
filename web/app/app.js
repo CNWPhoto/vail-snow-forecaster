@@ -11,7 +11,7 @@
   const DATA = (window.VAILSNOW_DATA || 'data').replace(/\/+$/, '');
   const qs = new URLSearchParams(location.search);
   const state = { run: qs.get('run'), win: '72', layer: 'fallen', range: 'fallen', frame: null, tab: 'zones', zone: null, point: null, newest: true, day: 0 };
-  let meta, zones, why, grid, cellIndex, zoneGeo, markers = [], timer = null, score = null, alertInfo = null, outlook = null, ogrid = null, oIndex = null, depth = null, dgrid = null, dIndex = null, gaugeMarker = null;
+  let meta, zones, why, grid, cellIndex, zoneGeo, markers = [], timer = null, score = null, alertInfo = null, outlook = null, ogrid = null, oIndex = null, depth = null, dgrid = null, dIndex = null, gaugeMarker = null, hourly = null, nowWx = null;
   const HOME = [-106.355, 39.606];
 
   const half = v => Math.round(Math.max(v, 0) * 2) / 2, hf = v => String(half(v));          // snow to the half inch
@@ -64,7 +64,9 @@
   window.vailMap = map;
   // On a phone the panel covers the lower half, so frame the ski area in what is left above it.
   const narrow = () => innerWidth < 761;
-  const frame = c => { if (narrow()) map.jumpTo({ center: c, zoom: 11.3, padding: { top: 56, bottom: Math.round(innerHeight * 0.42) + 56, left: 0, right: 0 } }); };      // 0.42 is --sheet in app.css; 56 clears the legend
+  const inset = () => ({ top: 56 + ($('scrub').hidden ? 0 : $('scrub').offsetHeight + 8), bottom: Math.round(innerHeight * 0.42) + 56, left: 0, right: 0 });      // 0.42 is --sheet in app.css; 56 clears the legend
+  const frame = c => { if (narrow()) map.jumpTo({ center: c, zoom: 11.3, padding: inset() }); };
+  const reframe = () => { if (narrow()) mapReady.then(() => map.easeTo({ padding: inset(), duration: 300 })); };      // the slider box opened or closed
   mapReady.then(() => frame(HOME));
 
   /* ---------- controls ---------- */
@@ -146,6 +148,7 @@
     $('scrub').hidden = true;
     setControls();
     refresh();
+    reframe();
   }
 
   function setControls() {
@@ -155,11 +158,11 @@
     wide = !narrow();
     buttons($('windows'), wins, 'win', () => {
       if (state.win === 'ten') return enterTen(0);
-      const scrubbing = state.win === 'scrub';
-      $('scrub').hidden = !scrubbing;
-      if (scrubbing) { state.layer = 'fallen'; state.range = 'fallen'; setControls(); frameTo(+$('slider').value); } else { stop(); state.frame = null; setControls(); refresh(); }
+      if (state.win === 'scrub') return enterScrub(+$('slider').value);
+      $('scrub').hidden = true;
+      stop(); state.frame = null; setControls(); refresh(); reframe();
     });
-    const leaveSpecial = () => { if (state.win === 'scrub' || state.win === 'ten') { state.win = '72'; $('scrub').hidden = true; stop(); } };
+    const leaveSpecial = () => { if (state.win === 'scrub' || state.win === 'ten') { state.win = '72'; state.frame = null; $('scrub').hidden = true; stop(); reframe(); } };
     const layers = baseOK() ? [...LAYERS, ['base', 'Base depth']] : LAYERS;
     buttons($('layers'), layers, 'layer', () => { if (state.win === 'scrub' || state.layer !== 'fallen') leaveSpecial(); if (state.layer !== 'fallen') state.range = 'fallen'; openMenu(false); setControls(); refresh(); });
     buttons($('range'), state.win === 'ten' ? tenRanges() : RANGES, 'range', () => { state.layer = 'fallen'; if (state.win === 'scrub') leaveSpecial(); openMenu(false); setControls(); refresh(); });
@@ -187,7 +190,9 @@
     $('runs').hidden = runs.length < 2;
     $('runs').onchange = e => { location.search = '?run=' + e.target.value; };
     [meta, zones, why, grid] = await Promise.all(['meta', 'zones', 'why', 'grid'].map(n => json(`${base()}/${n}.json`)));
-    [score, alertInfo, outlook, depth] = await Promise.all([optional(DATA + '/scorecard.json'), optional(DATA + '/alert.json'), optional(DATA + '/outlook.json'), optional(DATA + '/depth.json')]);
+    [score, alertInfo, outlook, depth, hourly] = await Promise.all([optional(DATA + '/scorecard.json'), optional(DATA + '/alert.json'), optional(DATA + '/outlook.json'), optional(DATA + '/depth.json'),
+      meta.hourly ? optional(`${base()}/hourly.json`) : null]);
+    if (state.newest) loadNow();
     cellIndex = new Map(grid.cells.map((c, i) => [c, i]));
     if (baseOK()) optional(`${DATA}/depth/grid.json?u=${encodeURIComponent(depth.updated)}`).then(g => { if (g) { dgrid = g; dIndex = new Map(g.cells.map((c, i) => [c, i])); } });
     if (tenOK()) optional(`${DATA}/outlook/grid.json?u=${encodeURIComponent(outlook.updated)}`).then(g => { if (g) { ogrid = g; oIndex = new Map(g.cells.map((c, i) => [c, i])); if (state.point) showPoint(state.point); } });
@@ -204,17 +209,21 @@
     const when = day(stamps[stamps.length - 1], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     $('issued').textContent = state.newest ? `Updated ${when} MT` : `${meta.replay ? 'Replay of' : 'Earlier forecast,'} ${day(meta.run, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}`;
     $('issued').title = `Map from the ${meta.issued_local} model run, built ${day(meta.built.replace(' ', 'T').replace('Z', ''), { weekday: 'short', hour: 'numeric', minute: '2-digit' })} MT`;
-    $('slider').max = meta.frames.length - 1;
-    $('slider').value = meta.frames.length - 1;
+    $('slider').max = hoursOut();
+    $('slider').value = state.newest ? Math.min(Math.max(Math.round(sinceRun()), 1), hoursOut()) : hoursOut();      // open on the present hour
+    drawStrip();
     setControls();
     renderWhy();
+    renderWx();
     renderTen();
     renderScore();
     refresh();
   }
 
+  let wanted = null;
+  const shapes = new Map();                          // map files already fetched this visit, so playing the slider does not ask twice
   async function refresh() {
-    const name = state.frame != null ? `frame_${String(state.frame).padStart(2, '0')}` : `${state.layer === 'fallen' ? state.range : state.layer}_${win()}`;
+    const name = state.frame != null ? `frame_${pad(mapFrame(state.frame))}` : `${state.layer === 'fallen' ? state.range : state.layer}_${win()}`;
     const density = state.layer === 'density' && state.frame == null;
     const colors = baseOn() ? DEPTH : density ? DENSITY : RAMP;
     renderLegend(density);
@@ -224,10 +233,16 @@
     if (state.point) showPoint(state.point);
     const ten = state.win === 'ten', wasBase = baseOn();
     showGauge();
-    const data = await json(wasBase ? `${DATA}/depth/base.geojson?u=${encodeURIComponent(depth.updated)}` : ten ? `${DATA}/outlook/${state.day ? 'day_' + pad(state.day) : 'total'}_${state.range === 'fallen' ? (state.day && outlook.map_lead ? 'lead' : 'expected') : state.range}.geojson?u=${encodeURIComponent(outlook.updated)}`
-      : `${base()}/contours/${name}.geojson`);
-    if (ten !== (state.win === 'ten') || wasBase !== baseOn()) return;      // the view changed while the file was loading
+    const url = wasBase ? `${DATA}/depth/base.geojson?u=${encodeURIComponent(depth.updated)}` : ten ? `${DATA}/outlook/${state.day ? 'day_' + pad(state.day) : 'total'}_${state.range === 'fallen' ? (state.day && outlook.map_lead ? 'lead' : 'expected') : state.range}.geojson?u=${encodeURIComponent(outlook.updated)}`
+      : `${base()}/contours/${name}.geojson`;
+    if (url === wanted) return;                      // the slider moves by the hour, the map by the frame: nothing new to draw
+    wanted = url;
+    if (!shapes.has(url)) shapes.set(url, json(url));
+    let data;
+    try { data = await shapes.get(url); } catch (e) { shapes.delete(url); if (wanted === url) wanted = null; throw e; }
+    if (wanted !== url) return;                      // the view changed while the file was loading
     await mapReady;
+    if (wanted !== url) return;
     map.getSource('snow').setData(data);
     map.setPaintProperty('snow-fill', 'fill-color', ['match', ['get', 'band'], ...colors.flatMap((c, i) => [i, c]), '#000000']);
     map.setLayoutProperty('snow-line', 'visibility', density ? 'none' : 'visible');
@@ -620,18 +635,241 @@
     if (narrow() && document.body.classList.contains('sheet-low')) sheet('');
   });
 
+  /* ---------- hours: shared by the slider and the Weather tab ---------- */
+  const DIRS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  const dirName = deg => DIRS[Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
+  // The arrow points the way the wind is blowing; the letters say where it comes from.
+  const arrow = (deg, size = 11) => `<svg class="arrow" viewBox="0 0 12 12" width="${size}" height="${size}" style="transform:rotate(${(deg + 180) % 360}deg)" aria-hidden="true"><path d="M6 .8l3.7 6.2H7.1v4.2H4.9V7H2.3z" fill="currentColor"/></svg>`;
+  const runMs = () => new Date(meta.run + 'Z').getTime();
+  const sinceRun = () => (Date.now() - runMs()) / 36e5;
+  const hoursOut = () => meta.hourly_curve_in.length - 1;
+  const hourIso = h => new Date(runMs() + h * 36e5).toISOString().slice(0, 19);
+  const clock = h => day(hourIso(h), { hour: 'numeric' });
+  const localHour = h => +day(hourIso(h), { hour: 'numeric', hourCycle: 'h23' });
+  // Hour h is the hour ending h hours after the run. Snow in it: the forecast's own hourly file, or for older forecasts the steps of the curve.
+  const rates = () => (hourly ? hourly.snow_in : meta.hourly_curve_in.slice(1).map((v, i) => Math.max(v - meta.hourly_curve_in[i], 0)));
+  const timedHour = h => !hourly || hourly.timed[Math.floor((h - 1) / 24)] !== false;
+  const perHour = v => `${v >= 0.95 ? Math.round(v * 10) / 10 : v.toFixed(1)} in/hr`;
+  const mapFrame = h => meta.frames.reduce((a, b) => (Math.abs(b - h) < Math.abs(a - h) ? b : a));      // the map is drawn every six hours
+  function windText(w, h, unit = true) {
+    if (!w || w.mph[h - 1] == null) return '';
+    const v = w.mph[h - 1], g = w.gust_mph[h - 1];
+    return `<span class="nb">${arrow(w.from_deg[h - 1])} ${dirName(w.from_deg[h - 1])} ${v}${unit ? ' mph' : ''}${g != null && g > v ? (unit ? `, gusts ${g}` : ` (${g})`) : ''}</span>`;
+  }
+
   /* ---------- scrubber ---------- */
-  function frameTime(h) { return day(new Date(new Date(meta.run + 'Z').getTime() + h * 36e5).toISOString().slice(0, 19), { weekday: 'short', hour: 'numeric' }); }
-  function frameTo(n) { state.frame = meta.frames[n]; $('scrubLabel').textContent = `+${state.frame} h, ${frameTime(state.frame)}`; refresh(); }
+  function frameTime(h) { return day(hourIso(h), { weekday: 'short', hour: 'numeric' }); }
+  // The strip: one bar per hour, as wide as the slider's travel, so the thumb sits under the hour it names.
+  function drawStrip() {
+    const r = rates(), hi = hourly ? hourly.snow_high_in : null, n = r.length, top = Math.max(0.5, ...r, ...(hi || []));
+    const x = h => 100 * (h - 1) / (n - 1), w = 100 / (n - 1);
+    let html = '';
+    const labels = [0];                              // where the weekday names start, so "now" is only written where there is room
+    for (let h = 1; h <= n; h++) {
+      const v = r[h - 1], u = hi ? hi[h - 1] : 0;
+      if (u > v + 0.02) html += `<i class="hi" style="left:${x(h)}%;width:${w}%;height:${100 * u / top}%"></i>`;
+      if (v >= 0.02) html += `<i class="${timedHour(h) ? '' : 'even'}" style="left:${x(h)}%;width:${w}%;height:${Math.max(100 * v / top, 5)}%"></i>`;
+      if (h < n && localHour(h) === 0) { labels.push(x(h) + w / 2); html += `<b style="left:${x(h) + w / 2}%"></b><u style="left:${x(h) + w / 2}%">${day(hourIso(h), { weekday: 'short' })}</u>`; }
+    }
+    html += `<u style="left:0">${day(hourIso(0), { weekday: 'short' })}</u>`;
+    const peak = r.indexOf(Math.max(...r)) + 1;
+    if (r[peak - 1] >= 0.1 && timedHour(peak)) html += `<em style="left:${x(peak)}%;bottom:${100 * Math.max(r[peak - 1], hi ? hi[peak - 1] : 0) / top}%" class="${x(peak) < 14 ? 'l' : x(peak) > 86 ? 'r' : ''}">${perHour(r[peak - 1])}</em>`;
+    const now = sinceRun();
+    if (state.newest && now > 0 && now < n) html += `<s style="left:${x(now + 0.5)}%">${labels.every(m => x(now + 0.5) + 5 < m || x(now + 0.5) - 5 > m + 9) ? '<span>now</span>' : ''}</s>`;
+    $('strip').innerHTML = html + '<div class="dim"></div><div class="at"></div>';
+  }
+  function frameTo(h) {
+    h = Math.min(Math.max(Math.round(h), 1), hoursOut());
+    state.frame = h;
+    $('slider').value = h;
+    const n = hoursOut(), f = mapFrame(h), v = rates()[h - 1];
+    $('strip').style.setProperty('--at', `${100 * (h - 0.5) / (n - 1)}%`);
+    $('scrubLabel').innerHTML = `${frameTime(h)}<small>${f !== h ? 'map as of ' + clock(f) : ''}</small>`;
+    const bits = [!timedHour(h) && v >= 0.02 ? 'Snow timing not known yet' : v >= 0.05 ? `Snowing ${perHour(v)}` : 'No snow this hour'];
+    if (hourly && hourly.temp_f.mid[h - 1] != null) bits.push(`${hourly.temp_f.mid[h - 1]}&deg;F`);
+    if (hourly && windText(hourly.ridge, h)) bits.push(windText(hourly.ridge, h));
+    $('scrubNow').innerHTML = bits.map(b => `<span>${b}</span>`).join('');
+    refresh();
+  }
+  function enterScrub(h) {
+    Object.assign(state, { win: 'scrub', layer: 'fallen', range: 'fallen', day: 0 });
+    $('scrub').hidden = false;
+    setControls();
+    frameTo(h);
+    reframe();
+  }
   function stop() { clearInterval(timer); timer = null; $('play').innerHTML = '&#9654;'; }
   $('slider').oninput = e => { stop(); frameTo(+e.target.value); };
+  // A tap or a drag anywhere on the bars moves the slider there.
+  const trackHour = e => { const b = $('strip').getBoundingClientRect(); return 1 + (hoursOut() - 1) * Math.min(Math.max((e.clientX - b.left) / b.width, 0), 1); };
+  $('track').addEventListener('pointerdown', e => { if (e.target === $('slider')) return; stop(); $('track').setPointerCapture(e.pointerId); frameTo(trackHour(e)); });
+  $('track').addEventListener('pointermove', e => { if ($('track').hasPointerCapture(e.pointerId)) frameTo(trackHour(e)); });
   $('play').onclick = () => {
     if (timer) return stop();
     $('play').innerHTML = '&#10073;&#10073;';
-    if (+$('slider').value >= meta.frames.length - 1) $('slider').value = 0;
-    frameTo(+$('slider').value);
-    timer = setInterval(() => { const n = +$('slider').value + 1; if (n >= meta.frames.length) return stop(); $('slider').value = n; frameTo(n); }, 900);
+    frameTo(+$('slider').value >= hoursOut() ? 1 : +$('slider').value);
+    timer = setInterval(() => { const h = +$('slider').value + 1; if (h > hoursOut()) return stop(); frameTo(h); }, 260);      // an hour every quarter second: three days in 19 seconds
   };
+
+  /* ---------- weather: now, and hour by hour ---------- */
+  async function loadNow() {
+    nowWx = await optional(`${DATA}/../mountain/state/latest.json`);
+    if (meta) renderWx();
+  }
+  setInterval(() => { if (meta && state.newest && !document.hidden) loadNow(); }, 10 * 60e3);
+  const wx = { at: null };                           // the hour the chart's readout is on
+  // The storm's waves: runs of hours at 40% or more of the peak rate, biggest first.
+  function waves() {
+    const r = rates(), peak = Math.max(...r.map((v, i) => (timedHour(i + 1) ? v : 0)));
+    if (peak < 0.1) return [];
+    const cut = Math.max(0.1, 0.4 * peak), out = [];
+    let cur = null;
+    r.forEach((v, i) => {
+      const h = i + 1, on = v >= cut && timedHour(h);
+      if (on && cur && h - cur.end <= 2) { cur.end = h; cur.total += v; cur.peak = Math.max(cur.peak, v); }
+      else if (on) out.push(cur = { start: h, end: h, total: v, peak: v });
+    });
+    return out.filter(w => w.total >= 0.5).sort((a, b) => b.total - a.total).slice(0, 2).sort((a, b) => a.start - b.start);
+  }
+  function waveLine() {
+    const now = state.newest ? sinceRun() : 0, ws = waves();
+    const wd = h => day(hourIso(h), { weekday: 'short' });
+    const span = w => `${wd(w.start - 1)} ${clock(w.start - 1)} to ${wd(w.start - 1) === wd(w.end) ? '' : wd(w.end) + ' '}${clock(w.end)}`;
+    const untimed = hourly ? [0, 1, 2].filter(d => hourly.timed[d] === false && hourly.snow_in.slice(d * 24, d * 24 + 24).reduce((a, b) => a + b, 0) >= 0.5) : [];
+    const later = untimed.length ? ` Day ${untimed.map(d => d + 1).join(' and ')} has snow too, but its timing is not known yet.` : '';
+    if (!ws.length) return (rates().reduce((a, b) => a + b, 0) < 0.5 ? 'No real snow is likely in these three days.' : 'Light snow, with no clear peak.') + later;
+    return ws.map((w, i) => {
+      const amount = `about ${perHour(w.peak).replace('/hr', ' an hour')} at its peak, ${hf(w.total)} in altogether`;
+      const when = w.end <= now ? `was forecast for ${span(w)}` : w.start - 1 <= now ? `is falling now, until about ${frameTime(w.end)}` : `is likely ${span(w)}`;
+      return `${i ? 'A second wave' : ws.length > 1 ? 'The first wave' : 'The heaviest snow'} ${when}: ${amount}.`;
+    }).join(' ') + later;
+  }
+  function nowBlock() {
+    const w = nowWx && nowWx.weather, age = w ? (Date.now() - new Date(w.valid).getTime()) / 36e5 : 99;
+    const h = Math.floor(sinceRun()) + 1;
+    if (state.newest && w && age < 4) {
+      const s = w.snowfall, t = w.temp_f, r = w.wind.ridge, m = w.wind.mid, mt = nowWx.mountain || {};
+      const when = new Date(w.valid).toLocaleString('en-US', { timeZone: 'America/Denver', weekday: 'short', hour: 'numeric' });
+      const snowing = s.rate_in_hr >= 0.05, nx = w.wind.ridge.next;
+      const kv = [];
+      if (mt.new_24h_in != null) kv.push(['New snow, last 24 hours', `${hf(mt.new_24h_in)} in`]);
+      if (m && m.speed_mph != null) kv.push(['Mid-mountain wind', `${arrow(m.from_deg)} ${m.from} ${m.speed_mph} mph${m.gust_mph > m.speed_mph ? `, gusts ${m.gust_mph}` : ''}`]);
+      if (w.visibility_mi && w.visibility_mi.now != null) kv.push(['Visibility', w.visibility_mi.now < 0.3 ? 'under a quarter mile' : `${fmt(w.visibility_mi.now)} mi`]);
+      if (w.cloud_pct && w.cloud_pct.now != null) kv.push(['Sky', w.cloud_pct.now >= 88 ? 'cloudy' : w.cloud_pct.now >= 50 ? 'mostly cloudy' : w.cloud_pct.now >= 20 ? 'partly cloudy' : 'clear']);
+      if (nx && t.next) kv.push(['Next hour', `${s.next_rate_in_hr >= 0.05 ? perHour(s.next_rate_in_hr) : 'no snow'}, ${t.next.mid}&deg;, ${nx.from} ${nx.speed_mph} mph`]);
+      const src = `<p class="note">Snowfall: ${s.source}, at ${s.where}. Temperature: ${t.source}. Wind, sky and visibility: ${w.wind.source}. ${w.wind.note} The 24-hour figure is this model's hourly estimate for a typical zone, not a snow report. Rebuilt every hour.</p>`;
+      return `<h2>Now <small>${when} MT</small></h2>
+        <div class="tiles"><div><div class="n">${snowing ? `${s.rate_in_hr.toFixed(1)}<small> in/hr</small>` : 'None'}</div><div class="l">${snowing ? `Snowing, ${s.class}` : s.rain_in_hr >= 0.01 ? 'Rain at mid-mountain' : 'No snow falling'}</div></div>
+        <div><div class="n">${t.mid}&deg;</div><div class="l">Mid-mountain. Base ${t.base}&deg;, ridge ${t.ridge}&deg;</div></div>
+        <div><div class="n">${arrow(r.from_deg, 17)}${r.speed_mph}<small> mph</small></div><div class="l">Ridge wind from the ${r.from}${r.gust_mph > r.speed_mph ? `, gusts ${r.gust_mph}` : ''}</div></div></div>
+        <div class="kv">${kv.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('')}</div>
+        <div class="folds">${fold('wx-now', 'Where these readings come from', src)}</div>`;
+    }
+    if (state.newest && hourly && h >= 1 && h <= hourly.hours && hourly.temp_f.mid[h - 1] != null) {      // no current reading: say what the forecast has for this hour
+      const v = hourly.snow_in[h - 1];
+      return `<h2>This hour <small>forecast</small></h2>
+        <div class="tiles"><div><div class="n">${v >= 0.05 && timedHour(h) ? `${v.toFixed(1)}<small> in/hr</small>` : 'None'}</div><div class="l">Snow, likely</div></div>
+        <div><div class="n">${hourly.temp_f.mid[h - 1]}&deg;</div><div class="l">Mid-mountain. Base ${hourly.temp_f.base[h - 1]}&deg;, ridge ${hourly.temp_f.ridge[h - 1]}&deg;</div></div>
+        <div><div class="n">${arrow(hourly.ridge.from_deg[h - 1], 17)}${hourly.ridge.mph[h - 1]}<small> mph</small></div><div class="l">Ridge wind from the ${dirName(hourly.ridge.from_deg[h - 1])}</div></div></div>
+        <p class="note">No current reading is available, so this is the forecast for the hour.</p>`;
+    }
+    return '';
+  }
+  function hourChart(first) {
+    const H = hourly, n = H.hours, W = 328, left = 24, right = 4, pw = W - left - right, step = pw / n;
+    const xc = h => left + (h - 0.5) * step, xt = t => left + t * step;
+    const text = (x, y, s, anchor = 'start', size = 10) => `<text x="${x}" y="${y}" fill="#93a4b5" font-size="${size}" text-anchor="${anchor}">${s}</text>`;
+    const rule = (y, strong) => `<line x1="${left}" x2="${W - right}" y1="${y}" y2="${y}" stroke="#fff" stroke-opacity="${strong ? 0.25 : 0.08}"/>`;
+    const path = (vals, y) => { let d = '', pen = false; vals.forEach((v, i) => { if (v == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${xc(i + 1).toFixed(1)},${y(v).toFixed(1)}`; pen = true; }); return d; };
+    // snow
+    const s0 = 16, s1 = 64, top = Math.max(0.5, ...H.snow_in, ...H.snow_high_in), ys = v => s1 - (s1 - s0) * Math.min(v, top) / top, bw = Math.max(step * 0.78, 1.5);
+    let g = text(left, 9, 'Snow, inches an hour') + rule(s0) + rule(s1, true) + text(left - 4, s0 + 3.5, fmt(top), 'end') + text(left - 4, s1 + 3.5, '0', 'end');
+    for (let h = 1; h <= n; h++) {
+      const v = H.snow_in[h - 1], u = H.snow_high_in[h - 1];
+      if (u > v + 0.02) g += `<rect x="${xc(h) - bw / 2}" y="${ys(u)}" width="${bw}" height="${ys(v) - ys(u)}" fill="#86b6ef" fill-opacity=".26"/>`;
+      if (v >= 0.02) g += `<rect x="${xc(h) - bw / 2}" y="${Math.min(ys(v), s1 - 1.5)}" width="${bw}" height="${Math.max(s1 - ys(v), 1.5)}" fill="#4689dc" fill-opacity="${timedHour(h) ? 1 : 0.45}"/>`;
+    }
+    // temperature
+    const t0 = 88, t1 = 134, all = [...H.temp_f.base, ...H.temp_f.mid, ...H.temp_f.ridge].filter(v => v != null);
+    if (all.length) {
+      const lo = Math.floor(Math.min(...all) / 10) * 10, hi = Math.max(Math.ceil(Math.max(...all) / 10) * 10, lo + 10), yt = v => t1 - (t1 - t0) * (v - lo) / (hi - lo);
+      g += text(left, t0 - 7, 'Temperature at mid-mountain, &deg;F') + text(W - right, t0 - 7, 'band: base to ridge', 'end', 9.5) + rule(t0) + rule(t1) + text(left - 4, t0 + 3.5, hi, 'end') + text(left - 4, t1 + 3.5, lo, 'end');
+      if (lo < 32 && hi > 32) g += `<line x1="${left}" x2="${W - right}" y1="${yt(32)}" y2="${yt(32)}" stroke="#93a4b5" stroke-dasharray="2 3" stroke-opacity=".7"/>` + (Math.min(yt(32) - t0, t1 - yt(32)) > 11 ? text(left - 4, yt(32) + 3.5, '32', 'end') : '');
+      let band = '', seg = [];
+      const flush = () => { if (seg.length > 1) band += `<path d="M${seg.map(h => `${xc(h).toFixed(1)},${yt(H.temp_f.base[h - 1]).toFixed(1)}`).join('L')}L${[...seg].reverse().map(h => `${xc(h).toFixed(1)},${yt(H.temp_f.ridge[h - 1]).toFixed(1)}`).join('L')}Z" fill="#fff" fill-opacity=".09"/>`; seg = []; };
+      for (let h = 1; h <= n; h++) { if (H.temp_f.base[h - 1] != null && H.temp_f.ridge[h - 1] != null) seg.push(h); else flush(); }
+      flush();
+      g += band + `<path d="${path(H.temp_f.mid, yt)}" fill="none" stroke="#eef3f8" stroke-width="2" stroke-linejoin="round"/>`;
+    }
+    // wind
+    const w0 = 158, w1 = 200, winds = [...H.ridge.mph, ...H.ridge.gust_mph].filter(v => v != null);
+    if (winds.length) {
+      const wt = Math.max(20, Math.ceil(Math.max(...winds) / 10) * 10), yw = v => w1 - (w1 - w0) * v / wt;
+      g += text(left, w0 - 7, 'Ridge wind, mph') + `<line x1="${W - right - 46}" x2="${W - right - 32}" y1="${w0 - 10}" y2="${w0 - 10}" stroke="#93a4b5" stroke-width="1.3" stroke-dasharray="3 2.5"/>` + text(W - right, w0 - 7, 'gusts', 'end', 9.5)
+        + rule(w0) + rule(w1, true) + text(left - 4, w0 + 3.5, wt, 'end') + text(left - 4, w1 + 3.5, '0', 'end')
+        + `<path d="${path(H.ridge.gust_mph, yw)}" fill="none" stroke="#93a4b5" stroke-width="1.3" stroke-dasharray="3 2.5"/><path d="${path(H.ridge.mph, yw)}" fill="none" stroke="#eef3f8" stroke-width="2" stroke-linejoin="round"/>`;
+      for (let h = 2; h <= n; h += 3) if (H.ridge.from_deg[h - 1] != null) g += `<path transform="translate(${xc(h).toFixed(1)},211) rotate(${(H.ridge.from_deg[h - 1] + 180) % 360}) scale(.72) translate(-6,-6)" d="M6 .8l3.7 6.2H7.1v4.2H4.9V7H2.3z" fill="#93a4b5"/>`;
+    }
+    // days
+    g += text(left, 232, day(hourIso(0), { weekday: 'short' }));
+    for (let h = 1; h < n; h++) {
+      if (localHour(h) === 0) g += `<line x1="${xt(h)}" x2="${xt(h)}" y1="${s0}" y2="218" stroke="#fff" stroke-opacity=".16"/>` + text(xt(h) + 3, 232, day(hourIso(h), { weekday: 'short' }));
+      if (localHour(h) === 12) g += `<line x1="${xt(h)}" x2="${xt(h)}" y1="218" y2="222" stroke="#93a4b5"/>` + text(xt(h), 232, 'noon', 'middle', 9);
+    }
+    if (first > 1) g += [[s0, s1], [88, 134], [158, 218]].map(([a, b]) => `<rect x="${left}" y="${a - 1}" width="${xt(first - 1) - left}" height="${b - a + 2}" fill="#0b1622" fill-opacity=".58"/>`).join('') + `<line x1="${xt(first - 1)}" x2="${xt(first - 1)}" y1="${s0 - 2}" y2="218" stroke="#ff7a2f" stroke-width="1.2"/>` + text(xt(first - 1) + 3, s0 + 7, 'now', 'start', 9);
+    return `<svg class="hours" viewBox="0 0 ${W} 238" role="img" aria-label="Snow, temperature and ridge wind for each hour of the next three days">${g}<line class="cross" y1="${s0 - 2}" y2="218" stroke="#eef3f8" stroke-opacity=".7" visibility="hidden"/><rect class="hit" x="${left}" y="0" width="${pw}" height="238" fill="transparent" data-left="${left}" data-step="${step}"/></svg>`;
+  }
+  function readout(h) {
+    const H = hourly, v = H.snow_in[h - 1], u = H.snow_high_in[h - 1], t = H.temp_f;
+    const snow = !timedHour(h) && u >= 0.02 ? 'snow timing not known yet' : v >= 0.05 ? `snow ${v.toFixed(1)} in${u >= v + 0.1 ? ` (high end ${u.toFixed(1)})` : ''}` : u >= 0.1 ? `no snow likely (high end ${u.toFixed(1)} in)` : 'no snow';
+    const temp = t.mid[h - 1] != null ? `${t.mid[h - 1]}&deg;F (base ${t.base[h - 1]}&deg;, ridge ${t.ridge[h - 1]}&deg;)` : '';
+    return `<b>${frameTime(h - 1)}</b><span>${[snow, temp, windText(H.ridge, h)].filter(Boolean).join(' &middot; ')}</span>`;
+  }
+  function renderWx() {
+    const el = $('tab-wx'), H = hourly;
+    let html = `<div class="why wx">${nowBlock()}`;
+    if (!H) {
+      el.innerHTML = html + `<h3>Hour by hour</h3><p class="note">${state.newest ? 'The hour-by-hour forecast arrives with the next morning forecast.' : 'This forecast was built before the hour-by-hour page existed. The latest one has it.'}</p></div>`;
+      return;
+    }
+    const n = H.hours, first = state.newest ? Math.max(Math.floor(sinceRun()) + 1, 1) : 1;      // the hour we are in
+    if (first > n) { el.innerHTML = html + '<h3>Hour by hour</h3><p class="note">This forecast has run out. A new one is built each morning.</p></div>'; return; }
+    if (wx.at == null || wx.at < first || wx.at > n) wx.at = first;
+    html += `<h3>Hour by hour, to ${day(hourIso(n), { weekday: 'long', hour: 'numeric' })}</h3><p>${waveLine()}</p>${hourChart(first)}
+      <div class="read"><div id="wxRead">${readout(wx.at)}</div><button class="clear" id="wxMap">Show on map</button></div>`;
+    // one table per calendar day
+    const groups = [];
+    for (let h = first; h <= n; h++) {
+      const key = day(hourIso(h - 1), { weekday: 'long', month: 'short', day: 'numeric' });
+      if (!groups.length || groups[groups.length - 1].key !== key) groups.push({ key, hours: [] });
+      groups[groups.length - 1].hours.push(h);
+    }
+    const today = new Date().toLocaleString('en-US', { timeZone: 'America/Denver', weekday: 'long', month: 'short', day: 'numeric' });
+    html += '<div class="folds">' + groups.map((gp, i) => {
+      const likely = gp.hours.reduce((a, h) => a + H.snow_in[h - 1], 0), high = gp.hours.reduce((a, h) => a + H.snow_high_in[h - 1], 0), loose = gp.hours.some(h => !timedHour(h) && H.snow_high_in[h - 1] >= 0.02);
+      const total = likely >= 0.25 ? `about ${hf(likely)} in` : high >= 1 ? `little or none likely, high end ${hf(high)} in` : 'no snow likely';
+      const rows = gp.hours.map(h => { const v = H.snow_in[h - 1]; return `<tr><td>${clock(h - 1)}</td><td>${!timedHour(h) && H.snow_high_in[h - 1] >= 0.02 ? '~' : v >= 0.05 ? v.toFixed(1) : '&ndash;'}</td><td>${H.temp_f.mid[h - 1] != null ? H.temp_f.mid[h - 1] + '&deg;' : '&ndash;'}</td><td>${windText(H.ridge, h, false) || '&ndash;'}</td></tr>`; }).join('');
+      return fold('wx-day-' + i, `${gp.key === today && state.newest ? 'Rest of today' : gp.key.split(',')[0]} <small>${total}</small>`,
+        `${loose ? '<p class="note">~ When in the day this snow falls is not known yet, so it is not split by the hour.</p>' : ''}<table class="past hrs"><tr><th>Hour from</th><th>Snow, in</th><th>Mid temp</th><th>Ridge wind (gust), mph</th></tr>${rows}</table>`);
+    }).join('');
+    const far = H.hrrr_hours < n ? ` Past ${frameTime(H.hrrr_hours)} that model does not reach: temperature is the same hour a day earlier, moved by the change the coarser GFS model has aloft; wind is GFS's, every three hours; there are no gusts.` : '';
+    html += fold('wx-how', 'How to read this', `<p class="note">Snow by the hour is each day's likely amount for a typical spot on the mountain, shared out over the hours the short-range model (HRRR) has it falling. The faint bars are the high end (1 chance in 10 of more). Read it for when the waves come, not as a promise for any one hour.</p>
+      <p class="note">Temperature comes from the same model's change with height around the mountain. Ridge wind is its free-air wind brought down to ridge level (half the speed, measured at a summit station 20 km away); gusts are its surface gust at its own ridge cell. ${meta.notes.gusts || ''} No wind sensor on the mountain is public.${far}</p>
+      <p class="note">The arrows point the way the wind is blowing; the letters say where it is coming from. All of this is from the ${meta.issued_local} model run.</p>`) + '</div></div>';
+    el.innerHTML = html;
+    const svg = el.querySelector('svg.hours'), hit = svg.querySelector('.hit'), cross = svg.querySelector('.cross');
+    const put = h => {
+      wx.at = h;
+      const x = +hit.dataset.left + (h - 0.5) * +hit.dataset.step;
+      cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
+      $('wxRead').innerHTML = readout(h);
+    };
+    const at = e => { const b = hit.getBoundingClientRect(); return Math.min(Math.max(Math.floor((e.clientX - b.left) / b.width * n) + 1, first), n); };
+    hit.addEventListener('pointermove', e => put(at(e)));
+    hit.addEventListener('pointerdown', e => put(at(e)));
+    if (wx.at !== first) put(wx.at);
+    $('wxMap').onclick = () => { enterScrub(wx.at); if (narrow()) sheet('low'); };
+  }
 
   /* ---------- tabs, sheet, map buttons ---------- */
   function tab(name) {
@@ -648,7 +886,7 @@
   document.addEventListener('click', e => { if (!$('menu').hidden && !$('layerbox').contains(e.target) && !$('map').contains(e.target)) openMenu(false); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') openMenu(false); });
   // Folded explanations stay as the reader left them when a tab is redrawn.
-  const unfolded = new Set();
+  const unfolded = new Set(['wx-day-0']);
   const fold = (key, title, html) => (html ? `<details class="fold" data-k="${key}"${unfolded.has(key) ? ' open' : ''}><summary>${title}</summary>${html}</details>` : '');
   document.addEventListener('toggle', e => { const k = e.target.dataset && e.target.dataset.k; if (k) unfolded[e.target.open ? 'add' : 'delete'](k); }, true);
   // The one-line notice at the foot of the panel leads to the full one.
