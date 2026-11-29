@@ -82,12 +82,25 @@
     });
   }
 
-  function windowLabel(h) {
-    if (narrow()) return h === 'scrub' ? 'Hourly' : h === 'ten' ? '10 day' : h + ' h';      // on a phone all five fit on one row
-    if (h === 'scrub') return 'Hour by hour';
-    return { 24: 'Next 24 h', 48: '48 h', 72: '72 h storm total', ten: '10 day' }[h];
+  /* The time windows, named by hours from the model run's 5 am start: "24" is the first 24 hours, "24-48" the second day.
+     The map is rebuilt once a day, about 11 am, so from 5 am until then the newest map's first day is already over.
+     Then the buttons move a day on, to the windows that start 24 hours in, where the forecast has them. */
+  const span = k => (String(k).includes('-') ? String(k).split('-').map(Number) : [0, +k]);
+  const dayOneOver = () => state.newest && sinceRun() >= 24;
+  const winKeys = () => (dayOneOver() && meta.later_windows && meta.later_windows.length ? meta.later_windows : meta.windows.map(String));
+  const defaultWin = () => winKeys()[winKeys().length - 1];
+  const live = k => state.newest && span(k)[1] > sinceRun();          // a window that has not ended yet
+  const at = h => `${day(hourIso(h), { weekday: 'short' })} ${day(hourIso(h), { hour: 'numeric' }).toLowerCase()}`;
+  const windowName = k => { const [a, b] = span(k); return `${at(a)} to ${at(b)}`; };
+
+  function windowLabel(k) {
+    if (k === 'scrub') return narrow() ? 'Hourly' : 'Hour by hour';
+    if (k === 'ten') return '10 day';
+    const [a, b] = span(k), len = b - a;
+    if (narrow()) return len + ' h';                                  // on a phone all five fit on one row
+    if (len === 24) return live(k) ? 'Next 24 h' : '24 h';
+    return len === 72 ? '72 h storm total' : '48 h';
   }
-  const windowName = h => ({ 24: 'Next 24 hours', 48: 'Next 48 hours', 72: '72-hour storm total' }[h]);
 
   /* The 10-day view: one day at a time, or all ten added up. `state.day` is 1 to 10, or 0 for the total. */
   const baseOK = () => !!(depth && depth.zones && depth.zones.length && state.newest);
@@ -152,7 +165,7 @@
   }
 
   function setControls() {
-    const wins = meta.windows.map(h => [String(h), windowLabel(h)]);
+    const wins = winKeys().map(k => [k, windowLabel(k)]);
     if (tenOK()) wins.push(['ten', windowLabel('ten')]);
     wins.push(['scrub', windowLabel('scrub')]);
     wide = !narrow();
@@ -162,7 +175,7 @@
       $('scrub').hidden = true;
       stop(); state.frame = null; setControls(); refresh(); reframe();
     });
-    const leaveSpecial = () => { if (state.win === 'scrub' || state.win === 'ten') { state.win = '72'; state.frame = null; $('scrub').hidden = true; stop(); reframe(); } };
+    const leaveSpecial = () => { if (state.win === 'scrub' || state.win === 'ten') { state.win = defaultWin(); state.frame = null; $('scrub').hidden = true; stop(); reframe(); } };
     const layers = baseOK() ? [...LAYERS, ['base', 'Base depth']] : LAYERS;
     buttons($('layers'), layers, 'layer', () => { if (state.win === 'scrub' || state.layer !== 'fallen') leaveSpecial(); if (state.layer !== 'fallen') state.range = 'fallen'; openMenu(false); setControls(); refresh(); });
     buttons($('range'), state.win === 'ten' ? tenRanges() : RANGES, 'range', () => { state.layer = 'fallen'; if (state.win === 'scrub') leaveSpecial(); openMenu(false); setControls(); refresh(); });
@@ -193,6 +206,7 @@
     [score, alertInfo, outlook, depth, hourly] = await Promise.all([optional(DATA + '/scorecard.json'), optional(DATA + '/alert.json'), optional(DATA + '/outlook.json'), optional(DATA + '/depth.json'),
       meta.hourly ? optional(`${base()}/hourly.json`) : null]);
     if (state.newest) loadNow();
+    if (state.win !== 'ten' && state.win !== 'scrub' && !winKeys().includes(state.win)) state.win = defaultWin();
     cellIndex = new Map(grid.cells.map((c, i) => [c, i]));
     if (baseOK()) optional(`${DATA}/depth/grid.json?u=${encodeURIComponent(depth.updated)}`).then(g => { if (g) { dgrid = g; dIndex = new Map(g.cells.map((c, i) => [c, i])); } });
     if (tenOK()) optional(`${DATA}/outlook/grid.json?u=${encodeURIComponent(outlook.updated)}`).then(g => { if (g) { ogrid = g; oIndex = new Map(g.cells.map((c, i) => [c, i])); if (state.point) showPoint(state.point); } });
@@ -283,7 +297,7 @@
       const v = state.layer === 'density' ? w.fallen : zoneValue(mid);
       $('headNum').textContent = state.layer === 'density' ? hf(v[0]) : lead(mid);
       const what = { fallen: { low: 'low end for new snow', fallen: 'new snow likely', high: 'high end for new snow' }[state.range], settled: 'settled by the end', density: 'new snow' }[state.layer];
-      const when = state.frame != null ? `by ${frameTime(state.frame)}` : { 24: 'in the next 24 hours', 48: 'in 48 hours', 72: 'in 72 hours' }[win()];
+      const when = state.frame != null ? `by ${frameTime(state.frame)}` : `from ${windowName(win())}`;
       const soFar = state.frame != null ? `, about ${fmt(v[1])} to ${fmt(v[2])} in` : '';
       const rangeText = `Most likely ${hf(w.fallen[0])} in; 1 in 10 chance of under ${hf(w.fallen[1])} or over ${hf(w.fallen[2])}`;
       $('headSub').innerHTML = `<b>${mid.name}</b>, ${what} ${when}. ${state.frame != null ? soFar.replace(', a', 'A') + '.' : rangeText + '.'} Snow quality: <b>${w.quality}</b>.`;
@@ -292,6 +306,7 @@
     const flagged = meta.days.filter(d => d.available && d.upside_setup);
     const notes = [];
     const recent = alertInfo && state.newest && Date.now() - new Date(alertInfo.time + 'Z').getTime() < 18 * 36e5;
+    if (dayOneOver()) notes.push(`This map is from the ${meta.issued_local} model run; today's comes out about 11 am MT. ${meta.later_windows ? 'Until then the times shown start at 5 am today.' : 'Its first 24 hours are already over.'}`);
     if (!state.newest) notes.push(`This is ${meta.replay ? 'a replay of a past model run' : 'an earlier forecast'}, not the current one. <a href="?run=${state.latest}" style="color:inherit">Show the latest</a>.`);
     if (recent && alertInfo.fire) notes.push(`<b>Powder alert.</b> ${alertInfo.title}.`);
     if (flagged.length) notes.push(`Upside setup on day ${flagged.map(d => d.day).join(' and ')}: northwest flow, strong jet, moist ridge layer. Read the high end of the range.`);
@@ -603,10 +618,10 @@
     const W = 320, H = 120, top = Math.max(1, series[72]) * 1.08, x = n => 28 + (W - 36) * n / 72, y = v => H - 18 - (H - 30) * v / top;
     const path = series.map((v, n) => `${n ? 'L' : 'M'}${x(n).toFixed(1)},${y(v).toFixed(1)}`).join('');
     const ticks = [0, 24, 48, 72].map(n => `<line x1="${x(n)}" x2="${x(n)}" y1="${y(0)}" y2="${y(0) + 4}" stroke="#93a4b5"/><text x="${x(n)}" y="${H - 2}" fill="#93a4b5" font-size="10" text-anchor="middle">${n ? n + ' h' : 'now'}</text>`).join('');
-    const mark = h === '72' ? '' : `<line x1="${x(+h)}" x2="${x(+h)}" y1="${y(0)}" y2="${y(top / 1.08)}" stroke="#ff7a2f" stroke-dasharray="3 3"/>`;
+    const marks = span(h).filter(n => n > 0 && n < 72), mark = marks.map(n => `<line x1="${x(n)}" x2="${x(n)}" y1="${y(0)}" y2="${y(top / 1.08)}" stroke="#ff7a2f" stroke-dasharray="3 3"/>`).join('');
     el.innerHTML = `<div class="why"><div class="note">${zone ? zone.name : 'Ski area'} &middot; ${Math.round(grid.elev_ft[i] / 10) * 10} ft</div>
       <div class="pointhead">${grid['mid_lo_' + h] ? rng(get('mid_lo'), get('mid_hi')) : hf(get('fallen'))}<small> in likely</small></div>
-      <div class="note">Most likely ${hf(get('fallen'))} in; 1 in 10 chance of under ${hf(get('low'))} or over ${hf(get('high'))}. ${windowName(+h)}, wind loading included.</div>
+      <div class="note">Most likely ${hf(get('fallen'))} in; 1 in 10 chance of under ${hf(get('low'))} or over ${hf(get('high'))}. ${windowName(h)}, wind loading included.</div>
       <div class="kv"><span>Settled by the end</span><span>${hf(get('settled'))} in</span>
         <span>Snow to water</span><span>${fmt(get('density'))} to 1</span></div>
       <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Accumulation by hour">

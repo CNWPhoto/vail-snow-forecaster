@@ -35,6 +35,11 @@ from ..resort import ROOT, Resort, data_dir, load_resort, web_data_dir
 from . import contours, grid
 
 WINDOWS = (24, 48, 72)
+# Windows that start a day in. The map is rebuilt once a day, about 11 am, from the 5 am run, so from midnight
+# until then the newest map's first day is already over: "the next 24 hours" is its second day and "the next 48" its
+# second and third. Hours from the run's start; written beside the windows above as "24-48" and "24-72".
+LATER_WINDOWS = ((24, 48), (24, 72))
+SPANS = tuple((0, h) for h in WINDOWS) + LATER_WINDOWS
 FRAME_STEP = 6
 DENSITY_EDGES = (0.0, 8.0, 11.0, 14.0, 18.0)
 DENSITY_LABELS = ("heavy", "dense", "average", "light", "blower")
@@ -44,6 +49,12 @@ COMPASS = ("north", "north-northeast", "northeast", "east-northeast", "east", "e
 
 def compass(deg: float) -> str:
     return COMPASS[int((deg % 360) / 22.5 + 0.5) % 16]
+
+
+def window_key(span: tuple[int, int]) -> str:
+    """The name a window's files and cards go by: "24" for the first 24 hours, "24-48" for the second day."""
+    a, b = span
+    return str(b) if a == 0 else f"{a}-{b}"
 
 
 def density_word(ratio: float) -> str:
@@ -168,6 +179,31 @@ def combine_ranges(likely: np.ndarray, low: np.ndarray, high: np.ndarray) -> tup
     up = np.sqrt(((high - likely) ** 2).sum(axis=0))
     k = RANGE_BLEND
     return (1 - k) * (centre - down) + k * low.sum(axis=0), (1 - k) * (centre + up) + k * high.sum(axis=0)
+
+
+def window_totals(span: tuple[int, int], snow: np.ndarray, low: np.ndarray, high: np.ndarray, mid_lo: np.ndarray, mid_hi: np.ndarray,
+                  water: np.ndarray, share_d: np.ndarray, ratio_d: np.ndarray, settled: np.ndarray) -> dict[str, np.ndarray]:
+    """Every layer of one window, from the day-by-day fields (first axis is the day, 0 to 2).
+
+    `span` is hours from the run's start and runs over whole days: (0, 48) is days 1 and 2, (24, 48) day 2 alone.
+    `settled` is the window's settled depth of new snow before wind."""
+    d0, d1 = span[0] // 24, span[1] // 24
+    days = slice(d0, d1)
+    likely = snow[days].sum(axis=0)
+    lo, hi = combine_ranges(snow[days], low[days], high[days])
+    calm = sum(water[k] * share_d[k] * ratio_d[k] for k in range(d0, d1))             # the same snow before wind
+    moved = np.where(calm > 0.05, likely / np.maximum(calm, 0.05), 1.0)
+    # the likely range is the 25th to 75th percentile, combined across days the same way as the wider range.
+    # Held-out totals fell inside it 66% of the time for one day, 60% for two and 54% for three.
+    m_lo, m_hi = combine_ranges(snow[days], mid_lo[days], mid_hi[days])
+    # snow-to-liquid ratio over the window, weighted by each day's high-end snowfall so that a
+    # forecast whose likely amount is zero still says what kind of snow it would be
+    r, h = ratio_d[days], high[days]
+    weight = np.where(r > 0, h / np.where(r > 0, r, 1.0), 0.0).sum(axis=0)
+    fallback = np.where(r > 0, r, np.nan)
+    density = np.where(weight > 1e-6, h.sum(axis=0) / np.maximum(weight, 1e-9), np.nan_to_num(np.nanmean(fallback, axis=0), nan=13.0))
+    return {"fallen": likely, "low": lo, "high": hi, "mid_lo": np.maximum(m_lo, lo), "mid_hi": np.minimum(m_hi, hi), "wind": likely,
+            "settled": settled * moved, "water": water[days].sum(axis=0), "density": density}
 
 
 def hourly_shares(raw: dict) -> np.ndarray:
@@ -307,29 +343,12 @@ def build(run: pd.Timestamp | None = None, name: str | None = None, resort: Reso
     hourly_water = np.concatenate([np.outer(water[d] * share_d[d], shares[d]) for d in range(3)], axis=1)
     hourly_ratio = np.concatenate([np.repeat(ratio_d[d][:, None], 24, axis=1) for d in range(3)], axis=1)
     hourly_temp = np.concatenate([np.repeat(temp_d[d][:, None], 24, axis=1) for d in range(3)], axis=1)
-    settled = {}
-    for h in WINDOWS:
-        settled[h], _ = settle.simulate(hourly_water[:, :h], hourly_temp[:, :h], np.where(hourly_ratio[:, :h] > 0, hourly_ratio[:, :h], 13.0),
-                                        np.full(n, 40.0), np.full(n, 0.3), new_rate, old_rate, self_rate)
     cum = {}
-    for h in WINDOWS:
-        d = h // 24
-        likely = snow[:d].sum(axis=0)
-        lo, hi = combine_ranges(snow[:d], low[:d], high[:d])
-        calm = sum(water[k] * share_d[k] * ratio_d[k] for k in range(d))             # the same snow before wind
-        moved = np.where(calm > 0.05, likely / np.maximum(calm, 0.05), 1.0)
-        # the likely range is the 25th to 75th percentile, combined across days the same way as the wider range.
-        # Held-out totals fell inside it 66% of the time for one day, 60% for two and 54% for three.
-        m_lo, m_hi = combine_ranges(snow[:d], mid_lo[:d], mid_hi[:d])
-        cum[h] = {"fallen": likely, "low": lo, "high": hi, "mid_lo": np.maximum(m_lo, lo), "mid_hi": np.minimum(m_hi, hi), "wind": likely,
-                  "settled": settled[h] * moved, "water": water[:d].sum(axis=0)}
-    for h in WINDOWS:
-        # snow-to-liquid ratio over the window, weighted by each day's high-end snowfall so that a
-        # forecast whose likely amount is zero still says what kind of snow it would be
-        d = h // 24
-        weight = np.where(ratio_d[:d] > 0, high[:d] / np.where(ratio_d[:d] > 0, ratio_d[:d], 1.0), 0.0).sum(axis=0)
-        fallback = np.where(ratio_d[:d] > 0, ratio_d[:d], np.nan)
-        cum[h]["density"] = np.where(weight > 1e-6, high[:d].sum(axis=0) / np.maximum(weight, 1e-9), np.nan_to_num(np.nanmean(fallback, axis=0), nan=13.0))
+    for span in SPANS:
+        a, b = span
+        settled, _ = settle.simulate(hourly_water[:, a:b], hourly_temp[:, a:b], np.where(hourly_ratio[:, a:b] > 0, hourly_ratio[:, a:b], 13.0),
+                                     np.full(n, 40.0), np.full(n, 0.3), new_rate, old_rate, self_rate)
+        cum[window_key(span)] = window_totals(span, snow, low, high, mid_lo, mid_hi, water, share_d, ratio_d, settled)
 
     def full(values: np.ndarray) -> np.ndarray:
         a = np.full(g["elev"].shape, np.nan)
@@ -339,7 +358,7 @@ def build(run: pd.Timestamp | None = None, name: str | None = None, resort: Reso
     # contours
     x, y = g["x"][0], g["y"][:, 0]
     sizes = {}
-    for h in WINDOWS:
+    for h in cum:
         for layer in ("fallen", "low", "high", "settled"):
             gj = contours.bands(full(cum[h][layer]), x, y, resort.epsg)
             _write(out / "contours" / f"{layer}_{h}.geojson", gj)
@@ -360,11 +379,11 @@ def build(run: pd.Timestamp | None = None, name: str | None = None, resort: Reso
             continue
         card = {"id": z.id, "name": z.name, "group": z.group, "elev_ft": [round(float(elev[sel].min()) * 3.28084, -1), round(float(elev[sel].max()) * 3.28084, -1)],
                 "windows": {}}
-        for h in WINDOWS:
+        for h in cum:
             likely, lo, hi = (float(cum[h][k][sel].mean()) for k in ("fallen", "low", "high"))
             lo_r, hi_r = (lo / likely, hi / likely) if likely > 0.05 else (0.0, 0.0)
             settled_m = float(cum[h]["settled"][sel].mean())
-            card["windows"][str(h)] = {
+            card["windows"][h] = {
                 "fallen": [round(likely, 1), round(lo, 1), round(hi, 1)],
                 "mid": [round(float(cum[h]["mid_lo"][sel].mean()), 1), round(float(cum[h]["mid_hi"][sel].mean()), 1)],
                 "across": [round(float(np.quantile(cum[h]["fallen"][sel], 0.1)), 1), round(float(np.quantile(cum[h]["fallen"][sel], 0.9)), 1)],
@@ -408,7 +427,7 @@ def build(run: pd.Timestamp | None = None, name: str | None = None, resort: Reso
     zone_thin = g["zone"][step // 2::step, step // 2::step][: thin_inside.shape[0], : thin_inside.shape[1]].ravel()[keep]
     point = {"rows": thin_inside.shape[0], "cols": thin_inside.shape[1], "fit": grid.lonlat_to_cell(g, 1), "step": step, "scale": 10,
              "cells": [int(v) for v in np.nonzero(keep)[0]], "elev_ft": thin(elev * 3.28084, 1.0), "zone": [int(v) for v in zone_thin]}
-    for h in WINDOWS:
+    for h in cum:
         for layer in ("fallen", "low", "high", "mid_lo", "mid_hi", "settled", "density"):
             point[f"{layer}_{h}"] = thin(cum[h][layer])
     _write(out / "grid.json", point)
@@ -417,10 +436,10 @@ def build(run: pd.Timestamp | None = None, name: str | None = None, resort: Reso
     lead = max(live_days, key=lambda s: (s["water_in"]["q50"], s["water_in"]["q90"])) if live_days else None
     why = explain(live_days, lead, run)
     _write(out / "why.json", why)
-    total = {str(h): {"likely": round(float(np.median(cum[h]["fallen"])), 1)} for h in WINDOWS}
+    total = {str(h): {"likely": round(float(np.median(cum[str(h)]["fallen"])), 1)} for h in WINDOWS}
     replay = bool(pd.Timestamp.now(tz="UTC").tz_localize(None) - run > pd.Timedelta(hours=36))      # rebuilt after the fact from a past run
     meta = {"resort": resort.name, "view": resort.view or {}, "run": run.isoformat(), "replay": replay, "issued_local": (run - pd.Timedelta(hours=7)).strftime("%a %b %-d, %-I %p MST"),
-            "built": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%MZ"), "windows": list(WINDOWS), "frames": frames,
+            "built": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%MZ"), "windows": list(WINDOWS), "later_windows": [window_key(w) for w in LATER_WINDOWS], "frames": frames,
             "bins": {"edges_in": list(contours.BINS_IN), "labels": list(contours.LABELS)},
             "density": {"edges": list(DENSITY_EDGES), "labels": list(DENSITY_LABELS)},
             "days": [{k: v for k, v in s.items() if k not in ("features", "gauge", "raw_in")} for s in summary],
@@ -429,7 +448,7 @@ def build(run: pd.Timestamp | None = None, name: str | None = None, resort: Reso
     _write(out / "meta.json", meta)
     index_runs()
     result = {"run": run.isoformat(), "out": str(out), "days": len(live_days), "contour_features": sizes,
-              "median_72h_in": total["72"]["likely"], "max_72h_in": round(float(cum[72]["fallen"].max()), 1), "hourly": has_hourly}
+              "median_72h_in": total["72"]["likely"], "max_72h_in": round(float(cum["72"]["fallen"].max()), 1), "hourly": has_hourly}
     # log the forecast before the answer is known, then score everything the gauge has now reported
     from ..extras import scorecard
     try:
