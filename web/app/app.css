@@ -32,6 +32,18 @@ h1.wide { font-size: 68px; line-height: .95; }
 #tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--signal); }
 .tab { overflow-y: auto; flex: 1; padding: 6px 0 24px; }
 .hint { color: var(--muted); padding: 14px 22px; margin: 0; }
+/* the way into the game: one button at the foot of the panel, in view whichever tab is open */
+#ski { flex: none; display: flex; align-items: center; gap: 12px; padding: 11px 22px; border-top: 1px solid var(--line); color: var(--text); text-decoration: none;
+  background: linear-gradient(90deg, rgba(255, 122, 47, .2), rgba(255, 122, 47, .05)); transition: background-color .15s; }
+#ski:hover { background-color: rgba(255, 122, 47, .14); }
+#ski:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+#ski .mark { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--signal); color: var(--ink); display: grid; place-items: center; padding-left: 2px; }
+#ski .say { min-width: 0; }
+#ski b { display: block; font: 800 18px/1.05 var(--display); letter-spacing: .03em; text-transform: uppercase; }
+#ski small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.3; }
+#ski .go { margin-left: auto; color: var(--signal); font-size: 18px; line-height: 1; transition: transform .15s; }
+#ski:hover .go { transform: translate(2px, -2px); }
+#skiMap { display: none; }
 #fine { flex: none; padding: 7px 22px 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; line-height: 1.35; }
 #fine a { color: inherit; }
 
@@ -253,6 +265,8 @@ table.days tr.sum td { border-top: 2px solid var(--line); color: var(--text); }
   .card, .groupname, .hint { padding-left: 18px; padding-right: 18px; }
   .why { padding: 12px 18px 0; }
   #fine { padding: 6px 18px 7px; }
+  #ski { display: none; padding: 9px 18px; }            /* the foot of the sheet is in view only when it is pulled up; until then the pill on the map stands in */
+  body.sheet-tall #ski { display: flex; }
   #panel.low #fine { display: none; }
   .seg { margin-left: 18px; }
   .lifthead span:not(:first-child), .lift .chip { width: 84px; }
@@ -265,8 +279,14 @@ table.days tr.sum td { border-top: 2px solid var(--line); color: var(--text); }
   #layerBtn { padding: 0 11px; }
   #scrub { align-self: stretch; width: auto; padding: 7px 10px 8px; }
   #tabs button { font-size: 13.5px; letter-spacing: .02em; }
-  #corner { display: contents; }                 /* on a phone the legend rides on the top edge of the sheet, on the left, clear of the mountain */
-  #legend { position: fixed; z-index: 3; left: 8px; bottom: calc(var(--sheet) + 8px); padding: 6px 8px 5px; transition: bottom .25s ease; }
+  /* on a phone the legend rides on the top edge of the sheet, on the left, clear of the mountain; the way into the game sits on top of it */
+  #corner { left: 8px; right: auto; bottom: calc(var(--sheet) + 8px); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; transition: bottom .25s ease; }
+  #legend { padding: 6px 8px 5px; }
+  #skiMap { display: flex; align-items: center; gap: 7px; padding: 5px 10px 5px 5px; border-radius: 999px; border: 1px solid rgba(255, 122, 47, .55); background: rgba(11, 22, 34, .92); backdrop-filter: blur(8px); color: var(--text); text-decoration: none; }
+  #skiMap .mark { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--signal); color: var(--ink); display: grid; place-items: center; padding-left: 1px; }
+  #skiMap b { font: 800 14px/1 var(--display); letter-spacing: .04em; text-transform: uppercase; }
+  #skiMap .go { color: var(--signal); font-size: 13px; line-height: 1; }
+  body.sheet-tall #skiMap { display: none; }
   #legend .sw span, #legend .lb span { width: 28px; }
   #menu { max-height: calc(100vh - 76px - env(safe-area-inset-top)); overflow-y: auto; }
   body.sheet-tall #legend { display: none; }

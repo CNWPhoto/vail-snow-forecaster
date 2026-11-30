@@ -906,6 +906,7 @@
   const fold = (key, title, html) => (html ? `<details class="fold" data-k="${key}"${unfolded.has(key) ? ' open' : ''}><summary>${title}</summary>${html}</details>` : '');
   document.addEventListener('toggle', e => { const k = e.target.dataset && e.target.dataset.k; if (k) unfolded[e.target.open ? 'add' : 'delete'](k); }, true);
   // The one-line notice at the foot of the panel leads to the full one.
+  if (narrow()) $('ski').href = $('skiMap').href;                      // the panel's link opens Vail straight away (32 MB); on a phone both stop at the game's own mountain picker
   $('about').onclick = e => {
     e.preventDefault();
     tab('score');

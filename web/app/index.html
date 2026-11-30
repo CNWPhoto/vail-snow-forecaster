@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
-<link href="app.css?v=20261128a" rel="stylesheet">
+<link href="app.css?v=20261129a" rel="stylesheet">
 </head>
 <body>
 <div id="map" aria-label="Snow forecast map"></div>
@@ -75,14 +75,26 @@
   <section id="tab-why" class="tab" hidden></section>
   <section id="tab-point" class="tab" hidden></section>
   <section id="tab-score" class="tab" hidden></section>
+  <!-- always in view at the foot of the panel: the game renders the same snow this page forecasts -->
+  <a id="ski" href="https://purposebuilt.studio/builds/true-vertical/copper-mountain/#vail" target="_blank" rel="noopener" aria-label="Ski this snow in True Vertical, a free game. Opens in a new tab.">
+    <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg></span>
+    <span class="say"><b>Ski this snow in True Vertical</b><small>Free game, real terrain, today&rsquo;s conditions</small></span>
+    <span class="go" aria-hidden="true">&#8599;</span>
+  </a>
   <footer id="fine">Unofficial: not Vail Resorts, not avalanche advice. <a href="#about" id="about">About</a></footer>
 </aside>
 
 <div id="corner">
+  <!-- phones only: the foot of the panel is out of view at its usual height, so the way into the game rides on the map above the legend -->
+  <a id="skiMap" href="https://purposebuilt.studio/builds/true-vertical/copper-mountain/" target="_blank" rel="noopener" aria-label="Ski this snow in True Vertical, a free game. Opens in a new tab.">
+    <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="10" height="10"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg></span>
+    <b>Ski this snow in True Vertical</b>
+    <span class="go" aria-hidden="true">&#8599;</span>
+  </a>
   <div id="legend" aria-label="Legend"></div>
 </div>
 
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="app.js?v=20261129a"></script>
+<script src="app.js?v=20261129b"></script>
 </body>
 </html>
