@@ -10,7 +10,7 @@
   // Where the forecast files live: beside the page by default, or wherever the host page says (window.VAILSNOW_DATA).
   const DATA = (window.VAILSNOW_DATA || 'data').replace(/\/+$/, '');
   const qs = new URLSearchParams(location.search);
-  const state = { run: qs.get('run'), win: '72', layer: 'fallen', range: 'fallen', frame: null, tab: 'zones', zone: null, point: null, newest: true, day: 0 };
+  const state = { run: qs.get('run'), win: null, layer: 'fallen', range: 'fallen', frame: null, tab: 'zones', zone: null, point: null, newest: true, day: 0 };
   let meta, zones, why, grid, cellIndex, zoneGeo, markers = [], timer = null, score = null, alertInfo = null, outlook = null, ogrid = null, oIndex = null, depth = null, dgrid = null, dIndex = null, gaugeMarker = null, hourly = null, nowWx = null;
   const HOME = [-106.355, 39.606];
 
@@ -88,7 +88,8 @@
   const span = k => (String(k).includes('-') ? String(k).split('-').map(Number) : [0, +k]);
   const dayOneOver = () => state.newest && sinceRun() >= 24;
   const winKeys = () => (dayOneOver() && meta.later_windows && meta.later_windows.length ? meta.later_windows : meta.windows.map(String));
-  const defaultWin = () => winKeys()[winKeys().length - 1];
+  const defaultWin = () => winKeys()[winKeys().length - 1];        // the storm total: where the map goes on leaving the hourly or 10-day view
+  const openingWin = () => winKeys()[0];                           // the page opens on the next 24 hours
   const live = k => state.newest && span(k)[1] > sinceRun();          // a window that has not ended yet
   const at = h => `${day(hourIso(h), { weekday: 'short' })} ${day(hourIso(h), { hour: 'numeric' }).toLowerCase()}`;
   const windowName = k => { const [a, b] = span(k); return `${at(a)} to ${at(b)}`; };
@@ -206,7 +207,7 @@
     [score, alertInfo, outlook, depth, hourly] = await Promise.all([optional(DATA + '/scorecard.json'), optional(DATA + '/alert.json'), optional(DATA + '/outlook.json'), optional(DATA + '/depth.json'),
       meta.hourly ? optional(`${base()}/hourly.json`) : null]);
     if (state.newest) loadNow();
-    if (state.win !== 'ten' && state.win !== 'scrub' && !winKeys().includes(state.win)) state.win = defaultWin();
+    if (state.win !== 'ten' && state.win !== 'scrub' && !winKeys().includes(state.win)) state.win = openingWin();
     cellIndex = new Map(grid.cells.map((c, i) => [c, i]));
     if (baseOK()) optional(`${DATA}/depth/grid.json?u=${encodeURIComponent(depth.updated)}`).then(g => { if (g) { dgrid = g; dIndex = new Map(g.cells.map((c, i) => [c, i])); } });
     if (tenOK()) optional(`${DATA}/outlook/grid.json?u=${encodeURIComponent(outlook.updated)}`).then(g => { if (g) { ogrid = g; oIndex = new Map(g.cells.map((c, i) => [c, i])); if (state.point) showPoint(state.point); } });
