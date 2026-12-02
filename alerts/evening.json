@@ -1,6 +1,6 @@
 {
  "kind": "evening",
- "time": "2026-12-01T04:55",
+ "time": "2026-12-02T04:55",
  "zone": "Mid-Vail / Mountaintop",
  "thresholds": {
   "likely_in": 4.0,
@@ -13,18 +13,17 @@
  "lines": [
   "Mid-Vail / Mountaintop: 0 in likely in the 24 hours to 5 am, range 0 to 0.",
   "Tonight, 5 pm to 5 am: 0 in likely (0 to 0). Since 5 am the gauge has measured 0.00 in of water, about 0.0 in of snow.",
-  "Tomorrow, 5 am to 5 am: 0 in likely (0 to 0).",
+  "Tomorrow, 5 am to 5 am: 6.9 in likely (2.6 to 14.1).",
   "From the 5 pm model run.",
-  "Ridge gusts near 39 mph tomorrow. Wind hold possible on Earl's Express Lift, possible on Pete's Express Lift, possible on Sun Up Express Lift, possible on Orient Express Lift.",
   "Big days are under-called by the likely number: read the high end."
  ],
  "basis": "00z",
- "run": "2026-12-01T00:00:00",
+ "run": "2026-12-02T00:00:00",
  "measured_today": {
   "water_in": 0.0,
   "hours_reported": 12,
   "hours": 12,
-  "through": "2026-12-01T00:00:00",
+  "through": "2026-12-02T00:00:00",
   "depth_change_in": 0.0,
   "depth_in": 7.0
  },
@@ -39,11 +38,11 @@
   0.0
  ],
  "tomorrow": [
-  0.0,
-  0.0,
-  0.0
+  6.9,
+  2.6,
+  14.1
  ],
- "ratio": 19.4,
- "per_inch": 22.5,
- "per_inch_tomorrow": 23.36
+ "ratio": 20.2,
+ "per_inch": 23.46,
+ "per_inch_tomorrow": 16.0
 }
