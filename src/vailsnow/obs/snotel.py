@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -35,18 +36,45 @@ def _fetch(triplet: str, begin: str, end: str, path: Path, max_age_h: float | No
     means cache forever; the current season is refreshed when older than `max_age_h` hours."""
     fresh = path.exists() and (max_age_h is None or time.time() - path.stat().st_mtime < max_age_h * 3600)
     if not fresh:
-        for attempt in range(4):                # the service answers an occasional 403 or 500 and then recovers
-            r = requests.get(API, params={"stationTriplets": triplet, "elements": ",".join(ELEMENTS), "duration": "DAILY",
-                                          "beginDate": begin, "endDate": end, "periodRef": "START"}, headers={"User-Agent": USER_AGENT}, timeout=180)
-            if r.status_code != 403 and r.status_code < 500:
-                break
-            time.sleep(5 * (attempt + 1))
-        r.raise_for_status()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".part")
-        tmp.write_text(r.text)
-        tmp.replace(path)
+        _download({"stationTriplets": triplet, "elements": ",".join(ELEMENTS), "duration": "DAILY",
+                   "beginDate": begin, "endDate": end, "periodRef": "START"}, path, read_timeout=180)
     return json.loads(path.read_text())
+
+
+CONNECT_TIMEOUT_S = 20          # the service either answers within seconds or not at all
+
+
+def _download(params: dict, path: Path, read_timeout: float) -> None:
+    """Fetch one API response into `path`.
+
+    The service answers an occasional 403 or 500, and now and then cannot be reached at all,
+    and then recovers. Both are retried. If it still fails and an older copy of the file is on
+    disk, that copy is kept and used, with a warning: a gauge record an hour or two old is far
+    better than no run (the state job steps from its checkpoint, so the next run catches up).
+    With nothing on disk the error is raised as before."""
+    err: Exception | None = None
+    for attempt in range(4):
+        try:
+            r = requests.get(API, params=params, headers={"User-Agent": USER_AGENT}, timeout=(CONNECT_TIMEOUT_S, read_timeout))
+        except (requests.ConnectionError, requests.Timeout) as e:
+            err = e
+        else:
+            if r.status_code != 403 and r.status_code < 500:
+                r.raise_for_status()                 # a 4xx other than 403 is a bad request: say so, never hide it behind an old copy
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".part")
+                tmp.write_text(r.text)
+                tmp.replace(path)
+                return
+            err = requests.HTTPError(f"{r.status_code} from {API}", response=r)
+        if attempt < 3:
+            time.sleep(5 * (attempt + 1))
+    if path.exists():
+        age_h = (time.time() - path.stat().st_mtime) / 3600
+        print(f"SNOTEL service unavailable ({err.__class__.__name__}); using the copy on disk from {age_h:.1f} h ago: {path.name}",
+              file=sys.stderr)
+        return
+    raise err
 
 
 def parse(payload: list) -> pd.DataFrame:
@@ -100,16 +128,8 @@ def load_hourly(triplet: str, first_wy: int = HOURLY_FIRST_WY, today: dt.date | 
         path = d / f"hourly_WY{wy}.json"
         fresh = path.exists() and (wy <= last_done or time.time() - path.stat().st_mtime < max_age_h * 3600)
         if not fresh:
-            for attempt in range(4):            # the service returns an occasional 500
-                r = requests.get(API, params={"stationTriplets": triplet, "elements": "WTEQ,PREC,SNWD,TOBS", "duration": "HOURLY",
-                                              "beginDate": begin.isoformat(), "endDate": end.isoformat()},
-                                 headers={"User-Agent": USER_AGENT}, timeout=300)
-                if r.status_code != 403 and r.status_code < 500:
-                    break
-                time.sleep(5 * (attempt + 1))
-            r.raise_for_status()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(r.text)
+            _download({"stationTriplets": triplet, "elements": "WTEQ,PREC,SNWD,TOBS", "duration": "HOURLY",
+                       "beginDate": begin.isoformat(), "endDate": end.isoformat()}, path, read_timeout=300)
         frames.append(parse(json.loads(path.read_text())))
     df = pd.concat(frames).sort_index()
     df.index.name = "time"
