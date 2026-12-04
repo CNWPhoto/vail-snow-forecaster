@@ -35,15 +35,28 @@ def test_unreachable_service_uses_old_copy(tmp_path, monkeypatch, capsys):
     calls = []
     monkeypatch.setattr(snotel.requests, "get", lambda *a, **k: calls.append(k) or _down())
     assert snotel._fetch("842:CO:SNTL", "2026-10-01", "2026-12-03", path, max_age_h=0.5) == [{"old": True}]
-    assert len(calls) == 4                                   # retried, not given up on the first timeout
-    assert calls[0]["timeout"][0] == snotel.CONNECT_TIMEOUT_S
+    assert len(calls) == 2                                   # retried once, then the copy on disk is used
+    assert calls[0]["timeout"] == (snotel.CONNECT_TIMEOUT_S, snotel.FALLBACK_READ_TIMEOUT_S)
     assert "copy on disk" in capsys.readouterr().err
 
 
 def test_unreachable_service_with_nothing_on_disk_still_fails(tmp_path, monkeypatch):
-    monkeypatch.setattr(snotel.requests, "get", _down)
+    calls = []
+    monkeypatch.setattr(snotel.requests, "get", lambda *a, **k: calls.append(k) or _down())
     with pytest.raises(requests.ConnectTimeout):
         snotel._fetch("842:CO:SNTL", "2026-10-01", "2026-12-03", tmp_path / "x.json", max_age_h=0.5)
+    assert len(calls) == 4 and calls[0]["timeout"] == (snotel.CONNECT_TIMEOUT_S, 180)
+
+
+def test_read_timeout_uses_old_copy(tmp_path, monkeypatch):
+    path = tmp_path / "x.json"
+    path.write_text('[{"old": true}]')
+    os.utime(path, (0, 0))
+
+    def slow(*a, **k):
+        raise requests.ReadTimeout("Read timed out")
+    monkeypatch.setattr(snotel.requests, "get", slow)
+    assert snotel._fetch("842:CO:SNTL", "2026-10-01", "2026-12-04", path, max_age_h=0.5) == [{"old": True}]
 
 
 def test_recovers_after_a_timeout(tmp_path, monkeypatch):

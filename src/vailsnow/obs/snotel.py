@@ -42,6 +42,7 @@ def _fetch(triplet: str, begin: str, end: str, path: Path, max_age_h: float | No
 
 
 CONNECT_TIMEOUT_S = 20          # the service either answers within seconds or not at all
+FALLBACK_READ_TIMEOUT_S = 60    # a normal refresh of this season's data answers well inside this
 
 
 def _download(params: dict, path: Path, read_timeout: float) -> None:
@@ -51,9 +52,14 @@ def _download(params: dict, path: Path, read_timeout: float) -> None:
     and then recovers. Both are retried. If it still fails and an older copy of the file is on
     disk, that copy is kept and used, with a warning: a gauge record an hour or two old is far
     better than no run (the state job steps from its checkpoint, so the next run catches up).
-    With nothing on disk the error is raised as before."""
+    With a copy to fall back on, a slow service gets two short tries, not four long ones, so a
+    run cannot spend its 20 minutes waiting. With nothing on disk the error is raised as before."""
+    fallback = path.exists()
+    attempts = 2 if fallback else 4
+    if fallback:
+        read_timeout = min(read_timeout, FALLBACK_READ_TIMEOUT_S)
     err: Exception | None = None
-    for attempt in range(4):
+    for attempt in range(attempts):
         try:
             r = requests.get(API, params=params, headers={"User-Agent": USER_AGENT}, timeout=(CONNECT_TIMEOUT_S, read_timeout))
         except (requests.ConnectionError, requests.Timeout) as e:
@@ -67,9 +73,9 @@ def _download(params: dict, path: Path, read_timeout: float) -> None:
                 tmp.replace(path)
                 return
             err = requests.HTTPError(f"{r.status_code} from {API}", response=r)
-        if attempt < 3:
+        if attempt < attempts - 1:
             time.sleep(5 * (attempt + 1))
-    if path.exists():
+    if fallback:
         age_h = (time.time() - path.stat().st_mtime) / 3600
         print(f"SNOTEL service unavailable ({err.__class__.__name__}); using the copy on disk from {age_h:.1f} h ago: {path.name}",
               file=sys.stderr)
