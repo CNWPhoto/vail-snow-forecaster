@@ -1,48 +1,50 @@
 {
  "kind": "evening",
- "time": "2026-12-09T04:53",
+ "time": "2026-12-10T04:52",
  "zone": "Mid-Vail / Mountaintop",
  "thresholds": {
   "likely_in": 4.0,
   "high_end_in": 8.0
  },
- "fire": false,
+ "fire": true,
  "available": true,
- "reasons": [],
- "title": "Vail Mountain: 1 in likely by 5 am (1 to 1)",
+ "reasons": [
+  "likely amount 4.4 in is at or above your 4 in"
+ ],
+ "title": "Vail Mountain: 4.4 in likely by 5 am (4.4 to 6.1)",
  "lines": [
-  "Mid-Vail / Mountaintop: 1 in likely in the 24 hours to 5 am, range 1 to 1.",
-  "Tonight, 5 pm to 5 am: 0 in likely (0 to 0). Since 5 am the gauge has measured 0.05 in of water, about 1.0 in of snow.",
-  "Tomorrow, 5 am to 5 am: 1.1 in likely (0 to 7.2).",
+  "Mid-Vail / Mountaintop: 4.4 in likely in the 24 hours to 5 am, range 4.4 to 6.1.",
+  "Tonight, 5 pm to 5 am: 0 in likely (0 to 1.7). Since 5 am the gauge has measured 0.20 in of water, about 4.4 in of snow.",
+  "Tomorrow, 5 am to 5 am: 0 in likely (0 to 0).",
   "From the 5 pm model run.",
   "Big days are under-called by the likely number: read the high end."
  ],
  "basis": "00z",
- "run": "2026-12-09T00:00:00",
+ "run": "2026-12-10T00:00:00",
  "measured_today": {
-  "water_in": 0.05,
+  "water_in": 0.2,
   "hours_reported": 12,
   "hours": 12,
-  "through": "2026-12-09T00:00:00",
-  "depth_change_in": 0.0,
-  "depth_in": 10.0
+  "through": "2026-12-10T00:00:00",
+  "depth_change_in": 3.0,
+  "depth_in": 13.0
  },
  "tonight": [
   0.0,
   0.0,
-  0.0
+  1.7
  ],
  "by_5am": [
-  1.0,
-  1.0,
-  1.0
+  4.4,
+  4.4,
+  6.1
  ],
  "tomorrow": [
-  1.1,
   0.0,
-  7.2
+  0.0,
+  0.0
  ],
- "ratio": 17.9,
- "per_inch": 20.84,
- "per_inch_tomorrow": 17.88
+ "ratio": 19.1,
+ "per_inch": 22.16,
+ "per_inch_tomorrow": 23.57
 }
