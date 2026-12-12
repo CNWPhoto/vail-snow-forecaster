@@ -46,5 +46,11 @@
   "channels": [
    "file"
   ]
+ },
+ "morning:2026-12-12": {
+  "time": "2026-12-12T12:22",
+  "channels": [
+   "file"
+  ]
  }
 }
