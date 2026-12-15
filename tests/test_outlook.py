@@ -246,6 +246,28 @@ def test_calendar_days_are_recut_from_the_5am_windows():
     assert [r["available"] for r in rows] == [True, False, False]
 
 
+def test_far_snowy_days_show_their_chance_only():
+    n = 8
+    starts = [pd.Timestamp("2026-01-10T12:00:00") + pd.Timedelta(days=k) for k in range(n)]
+    dry = {q: 0.0 for q in (*outlook.QUANTILES, "mean")}
+    storm = {"q10": 0.0, "q25": 0.05, "q50": 0.2, "q75": 0.4, "q90": 0.6, "mean": 0.25}
+    conv, pi = {"a": 14.0}, np.array([14.0])
+    kinds = [storm, dry, storm, dry, dry, storm, storm, dry]          # windows 1 to 8: snow on 1, 3, 6 and 7
+
+    def bucket_row(k, w):
+        lead = [w["q25"] * 14, w["q75"] * 14] if w["mean"] else [0.0, 0.0]
+        return {"day": k, "available": True, "source": "ensemble", "lead": {"a": lead}, "lead_if_snow": False,
+                "chance": {"1in": 60 if w["mean"] else 5}, "expected": {"a": w["mean"] * 14}, "blend_snow_in": None}
+
+    days = [bucket_row(k + 1, w) for k, w in enumerate(kinds)]
+    buckets = {k + 1: {"w": w, "conv": conv, "pi": pi, "late": 0.0} for k, w in enumerate(kinds)}
+    rows, _ = outlook.calendar_days(days, buckets, starts, {"since_midnight_snow_in": 0.0, "since_midnight_water_in": 0.0, "snow_in": 0.0}, "a")
+    # snowy days from day 6 on lead with the chance; earlier snowy days and dry days keep the range or the 0
+    assert [r["chance_only"] for r in rows] == [False, False, False, False, False, True, True, False]
+    # the morning total on day 8 is window 7's, which is past day 5 and snowy; day 7's is window 6's
+    assert rows[7]["morning"]["chance_only"] and rows[6]["morning"]["chance_only"] and not rows[3]["morning"]["chance_only"]
+
+
 def test_the_european_run_is_the_newest_one_out_live_and_the_fitted_pairing_in_a_replay(monkeypatch):
     out = {pd.Timestamp("2026-11-26 00:00"), pd.Timestamp("2026-11-25 12:00"), pd.Timestamp("2022-01-05 00:00")}
     asked = []

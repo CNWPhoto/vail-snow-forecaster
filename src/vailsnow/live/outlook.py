@@ -30,6 +30,12 @@ CYCLE_H = 6
 SNOW_THRESHOLDS_IN = (1.0, 3.0, 6.0)
 SHOW_RANGE_FROM = 0.20       # a day with at least a 1-in-5 chance of an inch shows the range expected if it snows; below it, 0.
                              # A judgment call, lowered from 0.30 on 2026-11-25: a 27% day was reading 0 beside a 1 to 4.5 in range
+CHANCE_ONLY_FROM_DAY = 6     # from this calendar day on, a snowy day shows its chance of snow and no amount. Over the held-out
+                             # winters (eight for days 1 to 3, six for 4 to 10) the amount stopped telling storms apart past day 5 (rank correlation with what fell 0.44
+                             # on day 1, 0.25 on day 5, 0.20 on day 6, 0.09 on days 8 to 10): the "if it snows" range came out
+                             # about 1.5 to 4.5 in nearly every day, and calls for 6+ in verified a third as often as stated.
+                             # The chance of an inch stayed well calibrated at every lead. The user chose this on 2026-12-15.
+TYPICAL_SNOW_DAY_IN = (1.5, 4.0)   # the middle half of days with an inch or more at the gauge, 2018 to 2026 (0.1 to 0.3 in of water)
 AFTER_MIDNIGHT_H = 5         # a forecast window ends at 5 am (12 UTC): its last five hours belong to the next calendar day
 DRAW_FROM_IN = 0.5           # an expected amount under half an inch is not drawn: it means "probably nothing"
 LIVE_WITHIN = pd.Timedelta(hours=12)
@@ -419,7 +425,9 @@ def calendar_days(days: list[dict], buckets: dict[int, dict], starts: list[pd.Ti
                **{name: (round(snow[q] / mean, 3) if mean > 0.002 else 0.0) for name, q in (("low_ratio", "q10"), ("mid_ratio", "q50"), ("mid_lo_ratio", "q25"), ("mid_hi_ratio", "q75"), ("high_ratio", "q90"))},
                "chance": odds, "lead": {z: [round(lo * c, 1), round(hi * c, 1)] for z, c in scale.items()}, "lead_if_snow": conditional,
                "lead_lo_ratio": round(lo / mean, 3) if mean > 0.002 else 0.0, "lead_hi_ratio": round(hi / mean, 3) if mean > 0.002 else 0.0,
-               "if_it_snows": None if wet is None else {z: round(max(wet * c, 1.0), 1) for z, c in scale.items()}}
+               "if_it_snows": None if wet is None else {z: round(max(wet * c, 1.0), 1) for z, c in scale.items()},
+               # a snowy day too far out to size: the page leads with its chance. A low-chance day still reads 0.
+               "chance_only": bool(k >= CHANCE_ONLY_FROM_DAY and hi > 0)}
         if k > 1 and src.get("blend_snow_in") is not None and days[k - 2].get("blend_snow_in") is not None:
             row["blend_snow_in"] = round(prev["late"] * days[k - 2]["blend_snow_in"] + keep * src["blend_snow_in"], 1)
         # the morning total: everything in the window that ends at 5 am this day
@@ -427,7 +435,8 @@ def calendar_days(days: list[dict], buckets: dict[int, dict], starts: list[pd.Ti
             row["morning"] = None if measured is None else {"measured": measured}
         else:
             p = days[k - 2]
-            row["morning"] = {"lead": p["lead"], "lead_if_snow": p["lead_if_snow"], "chance": p["chance"]["1in"], "expected": p["expected"]}
+            row["morning"] = {"lead": p["lead"], "lead_if_snow": p["lead_if_snow"], "chance": p["chance"]["1in"], "expected": p["expected"],
+                              "chance_only": bool(k - 1 >= CHANCE_ONLY_FROM_DAY and p["lead"].get(head, [0, 0])[1] > 0)}     # the window ending at 5 am is day k - 1's
         field = {q: before_field[q] + keep * b["w"][q] * b["pi"] for q in ("mean", "q10", "q50", "q90")}
         pattern = field["mean"] / mean if mean > 0.02 else b["pi"] / head_c
         fields[k] = {"expected": field["mean"], "likely": field["q50"], "low": field["q10"], "high": field["q90"], "water": water["mean"], "lead": 0.5 * (lo + hi) * pattern}
@@ -626,7 +635,8 @@ def build(resort: Resort | None = None, now: pd.Timestamp | None = None, write: 
            "next_update": (run + pd.Timedelta(hours=CYCLE_H + 5, minutes=40)).isoformat(timespec="minutes"), "reference": ref.isoformat(),
            "days": days, "blocks": blocks, "total": total, "map": bool(write and fields), "map_lead": bool(write and fields), "zones": [{"id": z["id"], "name": z["name"]} for z in zones],
            "skill": {k: {x: v[x] for x in ("skill_pct", "mae", "average_for_the_month_mae", "inside_10_90_pct", "n")} for k, v in skill["by_lead"].items()},
-           "skill_blocks": skill["blocks"], "skill_seasons": f"{skill['seasons'][0] - 1} to {skill['seasons'][1]}", "wet_day_in": skill["wet_day_in"], "logged": logged}
+           "skill_blocks": skill["blocks"], "skill_seasons": f"{skill['seasons'][0] - 1} to {skill['seasons'][1]}", "wet_day_in": skill["wet_day_in"], "logged": logged,
+           "chance_only_from_day": CHANCE_ONLY_FROM_DAY, "typical_snow_day_in": list(TYPICAL_SNOW_DAY_IN)}
     # what is shown: calendar days, midnight to midnight, re-cut from the 5 am to 5 am windows above.
     # The windows themselves are what the log and the scorecard keep, and each is the morning total of the day after it.
     first = next((d for d in days if d["available"]), None)

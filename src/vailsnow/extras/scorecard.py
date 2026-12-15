@@ -195,6 +195,10 @@ def block(g: pd.DataFrame) -> dict:
     if "obs_snow" in g:
         out["snow_mae"] = round(float((g["snow_q50"] - g["obs_snow"]).abs().mean()), 2)
         out["snow_observed_total_in"], out["snow_forecast_total_in"] = round(float(g["obs_snow"].sum()), 1), round(float(g["snow_q50"].sum()), 1)
+        # the likely (middle) amounts add up low over a season: most days bring less than their average and a few bring much more.
+        # The expected amounts are what should add up to the measured total.
+        if {"mean", "per_inch"} <= set(g.columns):
+            out["snow_expected_total_in"] = round(float((g["mean"].astype(float) * g["per_inch"].astype(float)).sum()), 1)
         if len(raw):
             out["snow_raw_mae"] = round(float((raw["raw_snow"] - raw["obs_snow"]).abs().mean()), 2)
     wet = g[(g["q90"] >= SNOW_POSSIBLE_IN) | (g["obs"] >= SNOW_POSSIBLE_IN)]

@@ -109,6 +109,12 @@
   const tenOK = () => !!(outlook && outlook.map && state.newest && outlook.days.some(d => d.available));
   const snowIn = v => (v < 0.5 ? '0' : v < 0.95 ? '<1' : fmt(v));           // whole-number sense for snow: no 0.2 in
   const tenDay = () => (state.day && outlook ? outlook.days[state.day - 1] : null);
+  /* From day 6 a snowy day leads with its chance of snow and no amount: that far out the amount has not told big storms
+     from small ones (six held-out winters; see TEN_DAY_OUTLOOK.md). A low-chance day still reads 0. */
+  const chanceOnly = d => !!(d && d.chance_only);
+  const farDay = () => state.win === 'ten' && chanceOnly(tenDay());
+  const typical = () => (outlook && outlook.typical_snow_day_in) || [1.5, 4];
+  const tooFar = () => `Too far out to say how much: past day ${((outlook && outlook.chance_only_from_day) || 6) - 1} the models have not told big storms from small ones. A typical snow day brings about ${hf(typical()[0])} to ${hf(typical()[1])} in at mid-mountain.`;
   /* The middle button names what the map shows: the range a day leads with, or the expected total for all ten. */
   const tenMiddle = () => { const d = tenDay(); return !d ? 'Expected' : d.lead_if_snow ? 'If it snows' : 'Likely'; };
   const tenRanges = () => [['low', 'Low end'], ['fallen', tenMiddle()], ['high', 'High end']];
@@ -120,6 +126,7 @@
   const tenMid = zid => (state.day ? (outlook.days[state.day - 1].lead || outlook.days[state.day - 1].mid)[zid] : outlook.total.mid[zid]);      // the range a day leads with
   /* The figure a zone leads with: a likely range for new snow, a single number for anything else. */
   function lead(z) {
+    if (farDay()) return '';
     if (baseOn() || state.frame != null || state.layer === 'density') return fmt(zoneValue(z)[0]);
     if (state.layer !== 'fallen' || state.range !== 'fallen') return hf(zoneValue(z)[0]);
     if (state.win === 'ten') return rng(...tenMid(z.id));
@@ -141,6 +148,7 @@
       const depth = m.depth_change_in == null ? '' : `, depth sensor ${m.depth_change_in > 0 ? '+' : ''}${m.depth_change_in} in`;
       return `<span class="m got">${tag}<b>${hf(m.snow_in)} in</b><em>${span} &middot; measured at the mid-mountain gauge${depth}${part}</em></span>`;
     }
+    if (mt.chance_only) return `<span class="m">${tag}<b>${pct(mt.chance)} chance</b><em>of snow, too far out to size &middot; ${span}</em></span>`;
     const r = mt.lead[zid], zero = half(r[1]) === 0;
     return `<span class="m">${tag}<b>${rng(...r)} in</b><em>${zero ? '' : mt.lead_if_snow ? 'if it snows, ' : 'likely, '}${pct(mt.chance)} chance &middot; ${span}</em></span>`;
   }
@@ -159,6 +167,7 @@
     stop();
     const ok = outlook.days.filter(d => d.available).map(d => d.day);
     Object.assign(state, { frame: null, win: 'ten', layer: 'fallen', day: ok.includes(n) ? n : (outlook.total ? 0 : ok[0]) });
+    if (farDay()) state.range = 'fallen';
     $('scrub').hidden = true;
     setControls();
     refresh();
@@ -182,7 +191,7 @@
     buttons($('range'), state.win === 'ten' ? tenRanges() : RANGES, 'range', () => { state.layer = 'fallen'; if (state.win === 'scrub') leaveSpecial(); openMenu(false); setControls(); refresh(); });
     // The low and high end only exist for new snow; the button names what the map is showing.
     const fallen = state.layer === 'fallen';
-    $('range').hidden = $('rangeCap').hidden = !fallen;
+    $('range').hidden = $('rangeCap').hidden = !fallen || farDay();
     $('layerName').textContent = layers.find(l => l[0] === state.layer)[1] + (fallen && state.range !== 'fallen' ? { low: ', low end', high: ', high end' }[state.range] : '');
     setDaybar();
   }
@@ -246,13 +255,13 @@
     renderHead();
     renderTen();
     if (state.point) showPoint(state.point);
-    const ten = state.win === 'ten', wasBase = baseOn();
+    const ten = state.win === 'ten', wasBase = baseOn(), blank = farDay();
     showGauge();
-    const url = wasBase ? `${DATA}/depth/base.geojson?u=${encodeURIComponent(depth.updated)}` : ten ? `${DATA}/outlook/${state.day ? 'day_' + pad(state.day) : 'total'}_${state.range === 'fallen' ? (state.day && outlook.map_lead ? 'lead' : 'expected') : state.range}.geojson?u=${encodeURIComponent(outlook.updated)}`
+    const url = blank ? `blank:${state.day}` : wasBase ? `${DATA}/depth/base.geojson?u=${encodeURIComponent(depth.updated)}` : ten ? `${DATA}/outlook/${state.day ? 'day_' + pad(state.day) : 'total'}_${state.range === 'fallen' ? (state.day && outlook.map_lead ? 'lead' : 'expected') : state.range}.geojson?u=${encodeURIComponent(outlook.updated)}`
       : `${base()}/contours/${name}.geojson`;
     if (url === wanted) return;                      // the slider moves by the hour, the map by the frame: nothing new to draw
     wanted = url;
-    if (!shapes.has(url)) shapes.set(url, json(url));
+    if (!shapes.has(url)) shapes.set(url, blank ? Promise.resolve({ type: 'FeatureCollection', features: [] }) : json(url));
     let data;
     try { data = await shapes.get(url); } catch (e) { shapes.delete(url); if (wanted === url) wanted = null; throw e; }
     if (wanted !== url) return;                      // the view changed while the file was loading
@@ -279,11 +288,18 @@
   };
 
   function renderHead() {
+    const unit = $('headNum').nextElementSibling;
+    unit.textContent = 'in';
     if (baseOn()) {
       const mid = zones.find(z => z.id === (meta.view || {}).headline_zone) || zones[0], v = zoneValue(mid), g = depth.gauge;
       $('headNum').textContent = fmt(v[0]);
       $('headSub').innerHTML = `<b>${mid.name}</b>, estimated snow on the ground. Most of the zone is between ${fmt(v[1])} and ${fmt(v[2])} in.` +
         (g ? ` The mid-mountain sensor reads <b>${fmt(g.depth_in)} in</b>.` : '');
+    } else if (farDay()) {
+      const mid = zones.find(z => z.id === outlook.headline_zone) || zones[0], d = tenDay();
+      $('headNum').textContent = `${d.chance['1in']}%`;
+      unit.textContent = 'chance';
+      $('headSub').innerHTML = morningLine(d, mid.id).replace('class="m', 'class="m head') + `<b>${mid.name}</b>, chance of snow on ${tenWhen(true)}. ${tooFar()} From the ensemble, ${d.lead_day} days out.`;
     } else if (state.win === 'ten') {
       const mid = zones.find(z => z.id === outlook.headline_zone) || zones[0], t = tenZone(mid.id), d = state.day ? outlook.days[state.day - 1] : null;
       $('headNum').textContent = lead(mid);
@@ -332,6 +348,11 @@
         <p class="note">Other sensors now: ${others}.</p>
         <p class="note">Not in it: the resort's own base measurement (its site does not allow automated reading), snowmaking, grooming, drifts, and sun on south faces at the scale of a run.</p></div>`;
       el.querySelectorAll('.card').forEach(c => { c.onclick = () => focusZone(c.dataset.id); });
+      drawLabels();
+      return;
+    }
+    if (farDay()) {
+      el.innerHTML = `<p class="hint">${tenWhen(true)}: ${tenDay().chance['1in']}% chance of snow on the mountain. ${tooFar()} Zones are not told apart this far out. Pick a day above the map, or on the 10 day tab.</p>`;
       drawLabels();
       return;
     }
@@ -386,7 +407,7 @@
     markers.forEach(m => m.remove());
     markers = [];
     if (!zoneGeo) return;
-    const unit = state.layer === 'density' ? ':1' : '"';
+    const unit = state.layer === 'density' ? ':1' : farDay() ? '' : '"';
     zoneGeo.features.forEach(f => {
       const z = zones.find(q => q.id === f.properties.id);
       if (!z) return;
@@ -437,10 +458,13 @@
     const scale = d => (d.expected[outlook.headline_zone] > 0.05 ? d.expected[zid] / d.expected[outlook.headline_zone] : 1);
     // chart: bar to the likely amount, whisker over the 10th to 90th percentile range
     const W = 328, H = 150, left = 22, base = H - 22, top = 16, step = (W - left) / 10;
-    const max = Math.max(4, ...days.map(d => amounts(d)[2]));
+    const max = Math.max(4, ...days.filter(d => !chanceOnly(d)).map(d => amounts(d)[2]));
     const y = v => base - (base - top) * Math.min(v, max) / max, x = n => left + step * (n - 0.5);
     const grid = [0, max / 2, max].map(v => `<line x1="${left}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="#fff" stroke-opacity="${v ? 0.08 : 0.25}"/><text x="${left - 5}" y="${y(v) + 3.5}" fill="#93a4b5" font-size="10" text-anchor="end">${fmt(v)}</text>`).join('');
     const marks = days.map(d => {
+      if (chanceOnly(d)) return `<g data-day="${d.day}" class="${onMap(d.day) ? 'on' : ''}"><rect class="hit" x="${x(d.day) - step / 2}" y="0" width="${step}" height="${H}" rx="3"/>
+        <text x="${x(d.day)}" y="${base - 5}" fill="#86b6ef" font-size="10.5" font-weight="600" text-anchor="middle">${d.chance['1in']}%</text>
+        <text x="${x(d.day)}" y="${H - 7}" fill="${onMap(d.day) ? '#eef3f8' : '#93a4b5'}" font-size="10.5" text-anchor="middle">${day(d.start, { weekday: 'short' }).slice(0, 2)}</text></g>`;
       const [likely, low, high] = amounts(d), ens = d.source === 'ensemble', w = step * 0.52, bx = x(d.day) - w / 2, by = y(likely), bh = Math.max(base - by, 0);
       const bar = bh > 0.5 ? `<path d="M${bx},${base}V${by + Math.min(3, bh)}q0,-${Math.min(3, bh)} 3,-${Math.min(3, bh)}h${w - 6}q3,0 3,${Math.min(3, bh)}V${base}Z" fill="${ens ? '#86b6ef' : '#4689dc'}" fill-opacity="${ens ? 0.55 : 1}"/>` : `<rect x="${bx}" y="${base - 1.5}" width="${w}" height="1.5" fill="#86b6ef" fill-opacity=".6"/>`;
       return `<g data-day="${d.day}" class="${onMap(d.day) ? 'on' : ''}"><rect class="hit" x="${x(d.day) - step / 2}" y="0" width="${step}" height="${H}" rx="3"/>${bar}
@@ -466,14 +490,15 @@
       return `<button class="tday ${onMap(d.day) ? 'on' : ''} ${firstEns && d.day === firstEns.day && d.day > 1 ? 'split' : ''}" data-day="${d.day}">
         ${morningLine(d, zid)}
         <span class="d">${day(d.start, { weekday: 'short' })}<small>${day(d.start, { month: 'short', day: 'numeric' })}</small></span>
-        <span class="a"><b>${rng(...(d.lead || d.mid)[zid])} in</b> ${d.lead_if_snow ? 'if it snows' : 'of snow'} <span>(${odds(d.chance['1in'])} chance)</span><small>${day(d.start, { weekday: 'short' })}, midnight to midnight &middot; expected ${hf(likely)} in &middot; up to ${hf(high)} &middot; ${trust}${d.blend_snow_in != null && d.blend_snow_in >= 0.5 ? `<br>National Blend alone: ${hf(d.blend_snow_in)} in at the gauge` : ''}</small></span>
-        <span class="c">${move(d)}${spark(d)}</span></button>`; }).join('');
+        ${chanceOnly(d) ? `<span class="a"><b>${odds(d.chance['1in'])} chance</b> of snow <span>(too far out to size)</span><small>${day(d.start, { weekday: 'short' })}, midnight to midnight &middot; ${trust}</small></span>
+        <span class="c"></span></button>` : `<span class="a"><b>${rng(...(d.lead || d.mid)[zid])} in</b> ${d.lead_if_snow ? 'if it snows' : 'of snow'} <span>(${odds(d.chance['1in'])} chance)</span><small>${day(d.start, { weekday: 'short' })}, midnight to midnight &middot; expected ${hf(likely)} in &middot; up to ${hf(high)} &middot; ${trust}${d.blend_snow_in != null && d.blend_snow_in >= 0.5 ? `<br>National Blend alone: ${hf(d.blend_snow_in)} in at the gauge` : ''}</small></span>
+        <span class="c">${move(d)}${spark(d)}</span></button>`}`; }).join('');
     const all = outlook.total ? `<button class="tday total ${onMap(0) ? 'on' : ''}" data-day="0"><span class="a"><b>${rng(...outlook.total.mid[zid])} in</b> of snow over all 10 days <span>(expected ${hf(outlook.total.zones[zid][0])}, up to ${hf(outlook.total.zones[zid][2])})</span></span><span class="c">show total</span></button>` : '';
     const blocks = outlook.blocks.length ? '<div class="tiles">' + outlook.blocks.map(b => `<div><div class="n">${fmt(b.zones[zid][0])}"</div><div class="l">${b.name}: ${b.word}, range ${fmt(b.zones[zid][1])} to ${fmt(b.zones[zid][2])}</div></div>`).join('') + '</div>' : '';
     const sk = outlook.skill, lead = k => (sk[k] ? `${sk[k].skill_pct}%` : '');
     const hour = iso => day(iso, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
     const read = `<p class="note morn-note"><b>Morning total</b> is the number to check before skiing: new snow in the 24 hours up to 5 am, the time and window of a morning snow report. It spans two calendar days: most of the day before, plus the hours after midnight. It is this forecast's figure for the zone, not the resort's report. Today's is what the gauge measured.</p>
-      <p class="note">Below it, inches of new snow each calendar day, midnight to midnight. A day with at least a 1 in 5 chance of snow shows the range to expect if it snows, with the chance beside it; below that it reads 0. "Up to" is the 1-in-10 high end. Built from the GEFS ensemble run of ${hour(outlook.ensemble_run)}${outlook.european_run ? `, the European ensemble run of ${hour(outlook.european_run)}` : ''}${outlook.blend_run ? ` and the National Blend of ${hour(outlook.blend_run)}` : ''}; new runs arrive four times a day.${state.zone ? '' : ' Pick a zone on the Zones tab to see it here.'}</p>`;
+      <p class="note">Below it, inches of new snow each calendar day, midnight to midnight. A day with at least a 1 in 5 chance of snow shows the range to expect if it snows, with the chance beside it; below that it reads 0. From day ${outlook.chance_only_from_day || 6} a snowy day shows only its chance: over six past winters the amount that far out came out about the same every day and did not tell big storms from small ones, while the chance held up. A typical snow day brings about ${hf(typical()[0])} to ${hf(typical()[1])} in at mid-mountain. "Up to" is the 1-in-10 high end. Built from the GEFS ensemble run of ${hour(outlook.ensemble_run)}${outlook.european_run ? `, the European ensemble run of ${hour(outlook.european_run)}` : ''}${outlook.blend_run ? ` and the National Blend of ${hour(outlook.blend_run)}` : ''}; new runs arrive four times a day.${state.zone ? '' : ' Pick a zone on the Zones tab to see it here.'}</p>`;
     const trust = `<p class="note">Tested on ${sk['4'] ? sk['4'].n : ''} held-out days per lead (winters ${outlook.skill_seasons || ''}). Improvement over simply quoting the average for the time of year: day 4 ${lead('4')}, day 5 ${lead('5')}, day 6 ${lead('6')}, day 7 ${lead('7')}, day 8 ${lead('8')}, day 9 ${lead('9')}, day 10 ${lead('10')}. "Expected" is the chance of snow times how much would fall, so the days add up to the total. The models forecast 5 am to 5 am, the way the gauge record they learned from is cut, and that is what was tested and what the Score tab grades: it is the morning total. Calendar days are re-cut from those by when the snow is forecast to fall (hour by hour for the first days, in six-hour steps after), and that re-cut has not been tested on its own. Past day 3 the forecast draws on the GEFS ensemble, the European (ECMWF) ensemble and the National Blend. It usually sits below the Blend's own figure on a snowy day: over six winters, when the Blend called for 0.30 to 0.45 in of water four to six days out, the gauge averaged 0.27 and nothing fell on almost a quarter of those days.</p>
       <p class="note">Days past the third have no temperature profile: snow level and density there are estimated from the 700 mb temperature alone, and zones differ only by the long-term pattern.</p>`;
     // The chart and the days come first; how to read them and how far to trust them open on request.
@@ -509,7 +534,7 @@
         <div class="tiles"><div><div class="n">${L.snow_mae.toFixed(1)}"</div><div class="l">typical miss, inches of snow, over ${L.n} days</div></div>
           <div><div class="n">${L.snow_raw_mae != null ? L.snow_raw_mae.toFixed(1) + '"' : '--'}</div><div class="l">raw HRRR's miss on the same days</div></div>
           <div><div class="n">${sp.n ? `${sp.inside_10_90}/${sp.n}` : '--'}</div><div class="l">days inside the range (8 in 10 expected)</div></div></div>
-        <p class="note">Season to date: ${fmt(L.snow_forecast_total_in)} in forecast day-ahead, about ${fmt(L.snow_observed_total_in)} in measured.</p>
+        <p class="note">${L.snow_expected_total_in != null ? `Season to date, a day ahead: the expected amounts added up to ${fmt(L.snow_expected_total_in)} in and about ${fmt(L.snow_observed_total_in)} in was measured. The likely figures added up to ${fmt(L.snow_forecast_total_in)} in: they run low over a season, because most snowy days bring less than their average and a few bring much more.` : `Season to date: ${fmt(L.snow_forecast_total_in)} in forecast day-ahead, about ${fmt(L.snow_observed_total_in)} in measured.`}</p>
         <div class="folds" style="margin-top:10px">${fold('score-how', 'How this is scored', how)}</div>
         <h3>Day by day</h3><div class="key"><span><i class="r"></i>forecast range</span><span><i class="t"></i>likely</span><span><i class="d"></i>measured</span></div>${rows}
         ${shown.some(d => d.provisional) ? '<p class="note" style="margin-top:6px">* provisional: the gauge\'s checked daily total is not in yet.</p>' : ''}${storms}`;
@@ -538,6 +563,11 @@
       $('legend').innerHTML = `<div class="t">Base depth, inches (estimate)</div><div class="sw">${DEPTH.map(c => `<span style="background:${c}"></span>`).join('')}</div>
         <div class="lb">${depth.bins.labels.map(l => `<span>${l}</span>`).join('')}</div>`;
       $('legend').title = 'Estimate: SNODAS tied to the SNOTEL sensor';
+      return;
+    }
+    if (farDay()) {
+      $('legend').innerHTML = `<div class="t">${tenWhen(false)}: ${tenDay().chance['1in']}% chance of snow</div><div class="t" style="margin:0">Too far out to map how much</div>`;
+      $('legend').title = '';
       return;
     }
     const colors = density ? DENSITY : RAMP;
@@ -573,11 +603,11 @@
   function pointTable(pd) {
     if (!pd) return '';
     const sel = { low: 1, fallen: 2, high: 3 }[state.range], ten = state.win === 'ten';
-    const cells = r => [hf(r.lo), rng(r.mlo, r.mhi), hf(r.hi)].map((v, n) => `<td class="${n + 1 === sel ? 'sel' : ''}">${v}</td>`).join('');
+    const cells = r => (r.d && chanceOnly(r.d) ? ['&ndash;', `${r.d.chance['1in']}%`, '&ndash;'] : [hf(r.lo), rng(r.mlo, r.mhi), hf(r.hi)]).map((v, n) => `<td class="${n + 1 === sel ? 'sel' : ''}">${v}</td>`).join('');
     return `<h3>Day by day at this spot</h3><table class="past days"><tr><th>Day</th>${['Low end', 'Range', 'High end'].map((h, n) => `<th class="${n + 1 === sel ? 'sel' : ''}">${h}</th>`).join('')}</tr>` +
       pd.rows.map(r => `<tr data-day="${r.d.day}" class="${ten && state.day === r.d.day ? 'on' : ''}"><td>${day(r.d.start, { weekday: 'short', month: 'short', day: 'numeric' })}</td>${cells(r)}</tr>`).join('') +
       (pd.total ? `<tr data-day="0" class="sum ${ten && !state.day ? 'on' : ''}"><td>All 10 days</td>${cells(pd.total)}</tr>` : '') +
-      `</table><p class="note" style="margin-top:6px">Inches of new snow. Tap a row to show that day on the map. On a day with at least a 1 in 5 chance of snow the range is what falls if it does snow; below that it reads 0. The low and high end are the 1-in-10 outcomes either side. Past day 3 the numbers come from the ensemble and the National Blend.</p>`;
+      `</table><p class="note" style="margin-top:6px">Inches of new snow. Tap a row to show that day on the map. On a day with at least a 1 in 5 chance of snow the range is what falls if it does snow; below that it reads 0. From day ${outlook.chance_only_from_day || 6} a snowy day shows its chance of snow only: too far out to size. The low and high end are the 1-in-10 outcomes either side. Past day 3 the numbers come from the ensemble and the National Blend.</p>`;
   }
 
   function showPoint(p) {
@@ -610,6 +640,11 @@
     const pd = pointDays(p), wire = () => el.querySelectorAll('tr[data-day]').forEach(r => { r.onclick = () => enterTen(+r.dataset.day); });
     if (state.win === 'ten' && pd) {
       const r = state.day ? pd.rows.find(x => x.d.day === state.day) : pd.total, shown = { low: hf(r.lo), fallen: rng(r.mlo, r.mhi), high: hf(r.hi) }[state.range];
+      if (r.d && chanceOnly(r.d)) {
+        el.innerHTML = `<div class="why"><div class="note">${zone ? zone.name : 'Ski area'} &middot; ${Math.round(grid.elev_ft[i] / 10) * 10} ft</div>
+          <div class="pointhead">${r.d.chance['1in']}%<small> chance of snow</small></div><div class="note">${tenWhen(true)}. ${tooFar()}</div>${pointTable(pd)}</div>`;
+        return wire();
+      }
       el.innerHTML = `<div class="why"><div class="note">${zone ? zone.name : 'Ski area'} &middot; ${Math.round(grid.elev_ft[i] / 10) * 10} ft</div>
         <div class="pointhead">${shown}<small> in ${{ low: 'at the low end', fallen: r.d && r.d.lead_if_snow ? 'if it snows' : 'likely', high: 'at the high end' }[state.range]}</small></div>
         <div class="note">${state.day ? tenWhen(true) : 'Next 10 days'}: ${r.d ? (r.d.chance['1in'] <= 5 ? 'under 5' : r.d.chance['1in']) + '% chance of snow; ' : ''}expected ${hf(r.e)} in; 1 in 10 chance of more than ${hf(r.hi)}</div>${pointTable(pd)}</div>`;

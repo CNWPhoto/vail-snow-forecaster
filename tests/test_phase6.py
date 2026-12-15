@@ -83,7 +83,8 @@ def test_training_winters_are_never_logged():
 def verified(rows) -> pd.DataFrame:
     df = pd.DataFrame([{"run": pd.Timestamp(d) + pd.Timedelta(hours=12), "start": pd.Timestamp(d) + pd.Timedelta(hours=12), "day": 1, "q10": lo, "q50": mid, "q90": hi,
                         "raw": raw, "raw_model": "HRRR", "obs": obs, "provisional": False, "regime": "west", "depth_change": np.nan, "mode": "replay",
-                        "snow_q10": lo * 14.0, "snow_q50": mid * 14.0, "snow_q90": hi * 14.0, "obs_snow": obs * 14.0, "raw_snow": raw * 14.0}
+                        "snow_q10": lo * 14.0, "snow_q50": mid * 14.0, "snow_q90": hi * 14.0, "obs_snow": obs * 14.0, "raw_snow": raw * 14.0,
+                        "mean": (lo + mid + hi) / 3, "per_inch": 14.0}
                        for d, lo, mid, hi, raw, obs in rows])
     return df
 
@@ -94,6 +95,9 @@ def test_block_scores_and_range_counts():
     assert b["n"] == 3 and b["mae"] == pytest.approx((0.2 + 0.5 + 0.0) / 3, abs=1e-3) and b["raw_mae"] == pytest.approx((0.1 + 0.5) / 3, abs=1e-3)
     assert b["snow_possible"] == {"n": 2, "mae": 0.35, "inside_10_90": 1, "above_90": 1, "below_10": 0}      # the dead-dry day is left out
     assert b["snow_mae"] == pytest.approx(14.0 * (0.2 + 0.5) / 3, abs=0.01) and b["snow_raw_mae"] == pytest.approx(14.0 * (0.1 + 0.5) / 3, abs=0.01)
+    # the expected amounts are added up beside the likely ones: over a season the likely ones run low
+    assert b["snow_expected_total_in"] == pytest.approx(14.0 * ((0.0 + 0.2 + 0.5) + (0.0 + 0.1 + 0.2) + (0.0 + 0.0 + 0.01)) / 3, abs=0.06)
+    assert b["snow_forecast_total_in"] == pytest.approx(14.0 * 0.3, abs=0.06)
 
 
 def test_storms_are_runs_of_consecutive_wet_days():

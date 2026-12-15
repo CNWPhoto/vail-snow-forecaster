@@ -9,8 +9,20 @@ Date: 2026-11-24. Added after Phase 6. Runs on a schedule on GitHub Actions sinc
 - **The map now has a 10-day tab.** Days 1 to 3 come from the checked forecast; days 4 to 10 come from a long-range model built on the GEFS ensemble, the European ensemble and the National Blend.
 - **It re-evaluates with every ensemble run, four times a day,** once it is scheduled. Each day in the strip shows how its call has moved since a day ago, and every long-range forecast is logged and later scored against the gauge.
 - **Skill fades fast.** Against simply quoting the average for the time of year, the long-range forecast is 28% better at day 4, 17% at day 7 and 8% at day 10.
-- **Past day 3, read the chance of snow and the high end.** The likely amount is usually zero that far out even when a storm is possible.
+- **Past day 3, read the chance of snow.** From day 6 a snowy day shows only its chance (since 2026-12-15): the amount that far out does not tell big storms from small ones.
 - **Zones add nothing new past day 3.** They differ only by the long-term pattern.
+
+## Days 6 to 10 show the chance of snow only (2026-12-15)
+
+The user found that nearly every storm read "1 to x in". Checked against the held-out winters (eight for days 1 to 3, 2018-19 to 2025-26; six for days 4 to 10, 2020-21 to 2025-26) and the live log since 2026-11-24:
+
+- **The ranges were honest, not too wide.** The "if it snows" range held 37 to 47% of the time on days 1 to 3 and 43 to 46% on days 4 to 10, against the 50% it stands for. On firmer days the 25th to 75th percentile held 40 to 43%. There was no room to narrow them without being wrong more often.
+- **They read "1.5 to 4" because that is a typical snow day at the gauge.** Of days with at least an inch, 26% measured 0.1 in of water (about 1.5 in of snow), 28% 0.2 and 23% 0.3. The middle half of a snow day is about 1.5 to 4 in at mid-mountain.
+- **Past day 5 the amount stopped telling storms apart.** Rank correlation between the "if it snows" amount and what fell, given it snowed: 0.44 day 1, 0.45 day 2, 0.30 day 3, 0.29 day 4, 0.25 day 5, 0.20 day 6, 0.17 day 7, 0.09 to 0.10 days 8 to 10. From day 6 the range came out about 1.5 to 4.5 in whatever was coming, and the high end on days that brought 6 in or more was no higher than on small days.
+- **Big-storm calls far out ran high.** Days 6 to 10, when the outlook gave 6 in or more a 42% chance, it happened 13% of the time (38 days, several of them the same storm seen from different leads). Days 4 to 5 the same call came true 29%. A held-out linear recalibration of the upper quantiles did not fix it (the error got slightly worse) and there are too few storms to fit anything finer, so it was not changed in the model.
+- **The chance of an inch held up at every lead:** stated 27% came true 26% of the time on days 6 to 10, stated 41% 47%, stated 60% 58%.
+- **So from day 6 a snowy day shows its chance only** ("60% chance of snow, too far out to size"), with a note that a typical snow day brings about 1.5 to 4 in. Its map is left empty, its zones are not told apart, and the low and high end are not offered. Days 1 to 5 keep their ranges. A day under a 20% chance still reads 0. Set by `CHANCE_ONLY_FROM_DAY` in `live/outlook.py`; the user chose day 6 over day 8 and over keeping ranges everywhere.
+- **The last three weeks (live):** the day-ahead expected water added up to 3.65 in against 3.66 measured; the likely (median) figures added up to 2.73, which is why the Score tab's season line read about 40% low. That line now gives both. Days 4 to 8 ran about a third too dry and their chances too low in a snowy stretch with five wet days, which the six-winter record does not show (expected totals within 4% at every lead), so nothing was changed for it.
 
 ## The European ensemble (2026-11-26)
 
