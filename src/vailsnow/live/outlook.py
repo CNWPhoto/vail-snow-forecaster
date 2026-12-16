@@ -35,6 +35,10 @@ CHANCE_ONLY_FROM_DAY = 6     # from this calendar day on, a snowy day shows its 
                              # on day 1, 0.25 on day 5, 0.20 on day 6, 0.09 on days 8 to 10): the "if it snows" range came out
                              # about 1.5 to 4.5 in nearly every day, and calls for 6+ in verified a third as often as stated.
                              # The chance of an inch stayed well calibrated at every lead. The user chose this on 2026-12-15.
+ROUGH_TOWARD_IN, ROUGH_KEEP = 3.0, 0.5   # a chance-only day still carries a rough "if it snows" figure, pulled halfway toward a
+                             # typical 3 in snow day. Raw, the model's bigger far calls ran high: said 7 in, half the snow days
+                             # got under 4.2. Pulled in, days 6 to 10, 2020 to 2026: half came in above it and half below in
+                             # every size band, within 2 in 73% of the time, mean miss 1.87 in (raw 1.92), no worse in any winter.
 TYPICAL_SNOW_DAY_IN = (1.5, 4.0)   # the middle half of days with an inch or more at the gauge, 2018 to 2026 (0.1 to 0.3 in of water)
 AFTER_MIDNIGHT_H = 5         # a forecast window ends at 5 am (12 UTC): its last five hours belong to the next calendar day
 DRAW_FROM_IN = 0.5           # an expected amount under half an inch is not drawn: it means "probably nothing"
@@ -77,6 +81,11 @@ def if_it_snows(levels: list[float], values: list[float], chance_of_snow: float)
     if chance_of_snow < 0.1:
         return None
     return float(np.interp(1.0 - chance_of_snow / 2.0, levels, np.maximum.accumulate(np.asarray(values, float))))
+
+
+def rough_if_snow(wet_in: float) -> float:
+    """The rough figure a far day shows beside its chance: its "if it snows" amount pulled toward a typical snow day."""
+    return ROUGH_TOWARD_IN + ROUGH_KEEP * (wet_in - ROUGH_TOWARD_IN)
 
 
 def late_share(amounts) -> float:
@@ -416,6 +425,8 @@ def calendar_days(days: list[dict], buckets: dict[int, dict], starts: list[pd.Ti
         odds = {f"{int(t)}in": round(100 * chance(LEVELS5, values, t)) for t in SNOW_THRESHOLDS_IN}
         lo, hi, conditional = lead_range(LEVELS5, values, odds["1in"] / 100.0, 1.0)
         wet = if_it_snows(LEVELS5, values, odds["1in"] / 100.0)
+        far = bool(k >= CHANCE_ONLY_FROM_DAY and hi > 0)
+        rough = rough_if_snow(wet) if far and wet is not None else None
         src = days[k - 1]
         row = {**src, "day": k, "start": row["start"], "window": "midnight to midnight", "after_midnight_share": round(b["late"], 2),
                "zones": {z: [round(snow[q] * c, 1) for q in ("q50", "q10", "q90")] for z, c in scale.items()},
@@ -426,8 +437,10 @@ def calendar_days(days: list[dict], buckets: dict[int, dict], starts: list[pd.Ti
                "chance": odds, "lead": {z: [round(lo * c, 1), round(hi * c, 1)] for z, c in scale.items()}, "lead_if_snow": conditional,
                "lead_lo_ratio": round(lo / mean, 3) if mean > 0.002 else 0.0, "lead_hi_ratio": round(hi / mean, 3) if mean > 0.002 else 0.0,
                "if_it_snows": None if wet is None else {z: round(max(wet * c, 1.0), 1) for z, c in scale.items()},
-               # a snowy day too far out to size: the page leads with its chance. A low-chance day still reads 0.
-               "chance_only": bool(k >= CHANCE_ONLY_FROM_DAY and hi > 0)}
+               # a snowy day too far out to size: the page leads with its chance and a rough figure. A low-chance day still reads 0.
+               "chance_only": far,
+               "rough_if_snow": None if rough is None else {z: round(max(rough * c, 1.0), 1) for z, c in scale.items()},
+               "rough_ratio": round(rough / mean, 3) if rough is not None and mean > 0.002 else None}
         if k > 1 and src.get("blend_snow_in") is not None and days[k - 2].get("blend_snow_in") is not None:
             row["blend_snow_in"] = round(prev["late"] * days[k - 2]["blend_snow_in"] + keep * src["blend_snow_in"], 1)
         # the morning total: everything in the window that ends at 5 am this day
@@ -435,11 +448,15 @@ def calendar_days(days: list[dict], buckets: dict[int, dict], starts: list[pd.Ti
             row["morning"] = None if measured is None else {"measured": measured}
         else:
             p = days[k - 2]
+            far_m = bool(k - 1 >= CHANCE_ONLY_FROM_DAY and p["lead"].get(head, [0, 0])[1] > 0)     # the window ending at 5 am is day k - 1's
+            p_wet = p.get("if_it_snows") or {}
+            r_h = rough_if_snow(p_wet[head]) if far_m and p_wet.get(head) else None
             row["morning"] = {"lead": p["lead"], "lead_if_snow": p["lead_if_snow"], "chance": p["chance"]["1in"], "expected": p["expected"],
-                              "chance_only": bool(k - 1 >= CHANCE_ONLY_FROM_DAY and p["lead"].get(head, [0, 0])[1] > 0)}     # the window ending at 5 am is day k - 1's
+                              "chance_only": far_m, "rough_if_snow": None if r_h is None else {z: round(max(r_h * v / p_wet[head], 1.0), 1) for z, v in p_wet.items()}}
         field = {q: before_field[q] + keep * b["w"][q] * b["pi"] for q in ("mean", "q10", "q50", "q90")}
         pattern = field["mean"] / mean if mean > 0.02 else b["pi"] / head_c
-        fields[k] = {"expected": field["mean"], "likely": field["q50"], "low": field["q10"], "high": field["q90"], "water": water["mean"], "lead": 0.5 * (lo + hi) * pattern}
+        fields[k] = {"expected": field["mean"], "likely": field["q50"], "low": field["q10"], "high": field["q90"], "water": water["mean"],
+                     "lead": (rough if rough is not None else 0.5 * (lo + hi)) * pattern}     # a far day maps its rough figure
         rows.append(row)
     return rows, fields
 

@@ -266,6 +266,11 @@ def test_far_snowy_days_show_their_chance_only():
     assert [r["chance_only"] for r in rows] == [False, False, False, False, False, True, True, False]
     # the morning total on day 8 is window 7's, which is past day 5 and snowy; day 7's is window 6's
     assert rows[7]["morning"]["chance_only"] and rows[6]["morning"]["chance_only"] and not rows[3]["morning"]["chance_only"]
+    # a far snowy day still carries a rough figure, pulled halfway toward a typical 3 in day; near and dry days carry none
+    wet = outlook.if_it_snows(outlook.LEVELS5, [storm[q] * 14 for q in outlook.QUANTILES], rows[5]["chance"]["1in"] / 100)
+    assert rows[5]["rough_if_snow"]["a"] == pytest.approx(round(3.0 + 0.5 * (wet - 3.0), 1))
+    assert rows[0]["rough_if_snow"] is None and rows[7]["rough_if_snow"] is None
+    assert outlook.rough_if_snow(7.0) == 5.0 and outlook.rough_if_snow(3.0) == 3.0 and outlook.rough_if_snow(2.0) == 2.5
 
 
 def test_the_european_run_is_the_newest_one_out_live_and_the_fitted_pairing_in_a_replay(monkeypatch):
