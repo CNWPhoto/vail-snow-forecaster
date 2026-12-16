@@ -1,52 +1,48 @@
 {
  "kind": "evening",
- "time": "2026-12-15T04:53",
+ "time": "2026-12-16T04:50",
  "zone": "Mid-Vail / Mountaintop",
  "thresholds": {
   "likely_in": 4.0,
   "high_end_in": 8.0
  },
- "fire": true,
+ "fire": false,
  "available": true,
- "reasons": [
-  "likely amount 4.3 in is at or above your 4 in",
-  "high end 8.8 in is at or above your 8 in"
- ],
- "title": "Vail Mountain: 4.3 in likely by 5 am (4.3 to 8.8)",
+ "reasons": [],
+ "title": "Vail Mountain: 2.8 in likely by 5 am (0.9 to 5.2)",
  "lines": [
-  "Mid-Vail / Mountaintop: 4.3 in likely in the 24 hours to 5 am, range 4.3 to 8.8.",
-  "Tonight, 5 pm to 5 am: 0 in likely (0 to 4.5). Since 5 am the gauge has measured 0.17 in of water, about 4.3 in of snow.",
-  "Tomorrow, 5 am to 5 am: 0.5 in likely (0 to 6).",
+  "Mid-Vail / Mountaintop: 2.8 in likely in the 24 hours to 5 am, range 0.9 to 5.2.",
+  "Tonight, 5 pm to 5 am: 2 in likely (0.1 to 4.4). Since 5 am the gauge has measured 0.04 in of water, about 0.8 in of snow.",
+  "Tomorrow, 5 am to 5 am: 0 in likely (0 to 2.3).",
   "From the 5 pm model run.",
-  "Ridge gusts near 33 mph tomorrow. Wind hold possible on Orient Express Lift.",
   "Big days are under-called by the likely number: read the high end."
  ],
  "basis": "00z",
- "run": "2026-12-15T00:00:00",
+ "run": "2026-12-16T00:00:00",
  "measured_today": {
-  "water_in": 0.17,
+  "water_in": 0.04,
   "hours_reported": 12,
   "hours": 12,
-  "through": "2026-12-15T00:00:00",
-  "depth_change_in": 1.0,
-  "depth_in": 15.0
+  "through": "2026-12-16T00:00:00",
+  "depth_change_in": 0.0,
+  "depth_in": 16.0
  },
  "tonight": [
-  0.0,
-  0.0,
-  4.5
+  2.0,
+  0.1,
+  4.4
  ],
  "by_5am": [
-  4.3,
-  4.3,
-  8.8
+  2.8,
+  0.9,
+  5.2
  ],
  "tomorrow": [
-  0.5,
   0.0,
-  6.0
+  0.0,
+  2.3
  ],
- "ratio": 21.6,
- "per_inch": 25.1,
- "per_inch_tomorrow": 21.16
+ "ratio": 17.0,
+ "per_inch": 19.78,
+ "per_inch_tomorrow": 21.52
 }
