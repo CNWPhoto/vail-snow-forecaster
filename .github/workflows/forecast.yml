@@ -11,7 +11,9 @@ name: Forecast jobs
 on:
   schedule:
     - cron: "50 17 * * *"       # daily map: the 12z HRRR, GEFS and the Blend are out by 17:45
-    - cron: "55 5,11,23 * * *"  # 10-day outlook after the 00z, 06z and 18z ensemble runs
+    - cron: "55 5,23 * * *"     # 10-day outlook after the 00z and 18z ensemble runs
+    - cron: "50 12 * * *"       # and after the 06z run, held until 5 am (12z) has passed and the gauge's 5 am reading is in:
+                                # day 1 is the day of the latest 5 am, so at 11:55 the list was rebuilt starting on yesterday
     - cron: "15 20 * * *"       # 10-day outlook again once the afternoon Blend is out
     - cron: "45 4 * * *"        # evening alert (9:45 pm Mountain Standard Time)
     - cron: "5 12 * * *"        # 5 am alert: what the gauge measured overnight
