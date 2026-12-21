@@ -106,7 +106,13 @@
   /* The 10-day view: one day at a time, or all ten added up. `state.day` is 1 to 10, or 0 for the total. */
   const baseOK = () => !!(depth && depth.zones && depth.zones.length && state.newest);
   const baseOn = () => state.layer === 'base';
-  const tenOK = () => !!(outlook && outlook.map && state.newest && outlook.days.some(d => d.available));
+  /* The list is rebuilt a few times a day and starts on the day of the latest 5 am, so after midnight its first day can be
+     one that is already over. Those are left out, and with them the totals that still count them. */
+  const mtDate = t => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Denver' });      // 2026-12-21
+  const tenDays = () => { const today = mtDate(Date.now()); return outlook ? outlook.days.filter(d => d.available && mtDate(d.start + 'Z') >= today) : []; };
+  const tenWhole = () => !!outlook && tenDays().length === outlook.days.filter(d => d.available).length;      // no day left out
+  const tenTotal = () => (outlook && outlook.total && tenWhole() ? outlook.total : null);
+  const tenOK = () => !!(outlook && outlook.map && state.newest && tenDays().length);
   const snowIn = v => (v < 0.5 ? '0' : v < 0.95 ? '<1' : fmt(v));           // whole-number sense for snow: no 0.2 in
   const tenDay = () => (state.day && outlook ? outlook.days[state.day - 1] : null);
   /* From day 6 a snowy day leads with its chance of snow and no amount: that far out the amount has not told big storms
@@ -159,15 +165,15 @@
     const el = $('daybar');
     el.hidden = state.win !== 'ten';
     if (el.hidden) return;
-    const items = [...(outlook.total ? [[0, 'All 10']] : []), ...outlook.days.filter(d => d.available).map(d => [d.day, `${day(d.start, { weekday: 'short' })} ${day(d.start, { day: 'numeric' })}`])];
+    const items = [...(tenTotal() ? [[0, 'All 10']] : []), ...tenDays().map(d => [d.day, `${day(d.start, { weekday: 'short' })} ${day(d.start, { day: 'numeric' })}`])];
     el.innerHTML = items.map(([n, label]) => `<button data-n="${n}" aria-pressed="${n === state.day}">${label}</button>`).join('');
     el.querySelectorAll('button').forEach(b => { b.onclick = () => enterTen(+b.dataset.n); });
   }
 
   function enterTen(n) {
     stop();
-    const ok = outlook.days.filter(d => d.available).map(d => d.day);
-    Object.assign(state, { frame: null, win: 'ten', layer: 'fallen', day: ok.includes(n) ? n : (outlook.total ? 0 : ok[0]) });
+    const ok = tenDays().map(d => d.day);
+    Object.assign(state, { frame: null, win: 'ten', layer: 'fallen', day: ok.includes(n) || (!n && tenTotal()) ? n : (tenTotal() ? 0 : ok[0]) });
     if (farDay()) state.range = 'fallen';
     $('scrub').hidden = true;
     setControls();
@@ -452,17 +458,17 @@
   /* ---------- 10 day: three days from the high-resolution forecast, seven from the ensemble ---------- */
   function renderTen() {
     const el = $('tab-ten');
-    if (!outlook || !outlook.days.some(d => d.available)) { el.innerHTML = '<p class="hint">No 10-day outlook has been built yet.</p>'; return; }
+    if (!outlook || !tenDays().length) { el.innerHTML = '<p class="hint">No 10-day outlook has been built yet.</p>'; return; }
     const zid = outlook.zones.some(z => z.id === state.zone) ? state.zone : outlook.headline_zone;
     const zname = outlook.zones.find(z => z.id === zid).name;
-    const days = outlook.days.filter(d => d.available);
+    const days = tenDays(), place = new Map(days.map((d, n) => [d.day, n + 1]));      // where each day sits in the list shown
     const onMap = n => state.win === 'ten' && state.day === n;
     const amounts = d => [d.expected[zid], d.zones[zid][1], Math.max(d.zones[zid][2], d.expected[zid])];          // expected, low end, high end
     const scale = d => (d.expected[outlook.headline_zone] > 0.05 ? d.expected[zid] / d.expected[outlook.headline_zone] : 1);
     // chart: bar to the likely amount, whisker over the 10th to 90th percentile range
-    const W = 328, H = 150, left = 22, base = H - 22, top = 16, step = (W - left) / 10;
+    const W = 328, H = 150, left = 22, base = H - 22, top = 16, step = (W - left) / Math.max(days.length, 7);
     const max = Math.max(4, ...days.map(d => (chanceOnly(d) ? rough(d, zid) || 0 : amounts(d)[2])));
-    const y = v => base - (base - top) * Math.min(v, max) / max, x = n => left + step * (n - 0.5);
+    const y = v => base - (base - top) * Math.min(v, max) / max, x = n => left + step * (place.get(n) - 0.5);
     const grid = [0, max / 2, max].map(v => `<line x1="${left}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="#fff" stroke-opacity="${v ? 0.08 : 0.25}"/><text x="${left - 5}" y="${y(v) + 3.5}" fill="#93a4b5" font-size="10" text-anchor="end">${fmt(v)}</text>`).join('');
     const marks = days.map(d => {
       if (chanceOnly(d)) { const r = rough(d, zid), w = step * 0.52, ry = r != null ? y(r) : base; return `<g data-day="${d.day}" class="${onMap(d.day) ? 'on' : ''}"><rect class="hit" x="${x(d.day) - step / 2}" y="0" width="${step}" height="${H}" rx="3"/>
@@ -475,9 +481,10 @@
         <line x1="${x(d.day)}" x2="${x(d.day)}" y1="${y(low)}" y2="${y(high)}" stroke="#eef3f8" stroke-width="1.5" stroke-opacity=".8"/><line x1="${x(d.day) - 4}" x2="${x(d.day) + 4}" y1="${y(high)}" y2="${y(high)}" stroke="#eef3f8" stroke-width="1.5" stroke-opacity=".8"/>
         <text x="${x(d.day)}" y="${H - 7}" fill="${onMap(d.day) ? '#eef3f8' : '#93a4b5'}" font-size="10.5" text-anchor="middle">${day(d.start, { weekday: 'short' }).slice(0, 2)}</text></g>`; }).join('');
     const firstEns = days.find(d => d.source === 'ensemble');
-    const divider = firstEns && firstEns.day > 1 ? `<line x1="${x(firstEns.day) - step / 2}" x2="${x(firstEns.day) - step / 2}" y1="4" y2="${base}" stroke="#93a4b5" stroke-dasharray="2 3"/>` : '';
-    const chart = `<svg class="ten" viewBox="0 0 ${W} ${H}" role="img" aria-label="New snow by day for ten days">${grid}${divider}${marks}</svg>
-      <div class="src"><span>${firstEns && firstEns.day > 1 ? 'High-resolution forecast' : ''}</span><span>${firstEns ? 'Ensemble, days ' + firstEns.day + ' to 10' : ''}</span></div>`;
+    const ensAt = firstEns ? place.get(firstEns.day) : 0;
+    const divider = ensAt > 1 ? `<line x1="${x(firstEns.day) - step / 2}" x2="${x(firstEns.day) - step / 2}" y1="4" y2="${base}" stroke="#93a4b5" stroke-dasharray="2 3"/>` : '';
+    const chart = `<svg class="ten" viewBox="0 0 ${W} ${H}" role="img" aria-label="New snow by day for ${days.length} days">${grid}${divider}${marks}</svg>
+      <div class="src"><span>${ensAt > 1 ? 'High-resolution forecast' : ''}</span><span>${firstEns ? 'Ensemble, days ' + ensAt + ' to ' + days.length : ''}</span></div>`;
     const odds = p => (p <= 5 ? 'under 5%' : p >= 95 ? 'over 95%' : p + '%');       // the quantiles cannot resolve the far tails
     const spark = d => {
       const pts = [...(d.trail || []).map(t => t.expected_in), d.expected[outlook.headline_zone]].map(v => v * scale(d));
@@ -491,14 +498,15 @@
     const rows = days.map(d => {
       const [likely, low, high] = amounts(d);
       const trust = d.source === 'ensemble' ? (d.skill_pct >= 15 ? 'fair guide' : d.skill_pct >= 5 ? 'weak guide' : 'little better than the average for the date') : 'checked forecast';
-      return `<button class="tday ${onMap(d.day) ? 'on' : ''} ${firstEns && d.day === firstEns.day && d.day > 1 ? 'split' : ''}" data-day="${d.day}">
+      return `<button class="tday ${onMap(d.day) ? 'on' : ''} ${firstEns && d.day === firstEns.day && ensAt > 1 ? 'split' : ''}" data-day="${d.day}">
         ${morningLine(d, zid)}
         <span class="d">${day(d.start, { weekday: 'short' })}<small>${day(d.start, { month: 'short', day: 'numeric' })}</small></span>
         ${chanceOnly(d) ? `<span class="a"><b>${odds(d.chance['1in'])} chance</b> of snow${rough(d, zid) != null ? `, <b>about ${hf(rough(d, zid))} in</b> if it does <span>(rough)</span>` : ' <span>(too far out to size)</span>'}<small>${day(d.start, { weekday: 'short' })}, midnight to midnight &middot; ${trust}</small></span>
         <span class="c"></span></button>` : `<span class="a"><b>${rng(...(d.lead || d.mid)[zid])} in</b> ${d.lead_if_snow ? 'if it snows' : 'of snow'} <span>(${odds(d.chance['1in'])} chance)</span><small>${day(d.start, { weekday: 'short' })}, midnight to midnight &middot; expected ${hf(likely)} in &middot; up to ${hf(high)} &middot; ${trust}${d.blend_snow_in != null && d.blend_snow_in >= 0.5 ? `<br>National Blend alone: ${hf(d.blend_snow_in)} in at the gauge` : ''}</small></span>
         <span class="c">${move(d)}${spark(d)}</span></button>`}`; }).join('');
-    const all = outlook.total ? `<button class="tday total ${onMap(0) ? 'on' : ''}" data-day="0"><span class="a"><b>${rng(...outlook.total.mid[zid])} in</b> of snow over all 10 days <span>(expected ${hf(outlook.total.zones[zid][0])}, up to ${hf(outlook.total.zones[zid][2])})</span></span><span class="c">show total</span></button>` : '';
-    const blocks = outlook.blocks.length ? '<div class="tiles">' + outlook.blocks.map(b => `<div><div class="n">${fmt(b.zones[zid][0])}"</div><div class="l">${b.name}: ${b.word}, range ${fmt(b.zones[zid][1])} to ${fmt(b.zones[zid][2])}</div></div>`).join('') + '</div>' : '';
+    const sumT = tenTotal();
+    const all = sumT ? `<button class="tday total ${onMap(0) ? 'on' : ''}" data-day="0"><span class="a"><b>${rng(...sumT.mid[zid])} in</b> of snow over all 10 days <span>(expected ${hf(sumT.zones[zid][0])}, up to ${hf(sumT.zones[zid][2])})</span></span><span class="c">show total</span></button>` : '';
+    const blocks = outlook.blocks.length && tenWhole() ? '<div class="tiles">' + outlook.blocks.map(b => `<div><div class="n">${fmt(b.zones[zid][0])}"</div><div class="l">${b.name}: ${b.word}, range ${fmt(b.zones[zid][1])} to ${fmt(b.zones[zid][2])}</div></div>`).join('') + '</div>' : '';
     const sk = outlook.skill, lead = k => (sk[k] ? `${sk[k].skill_pct}%` : '');
     const hour = iso => day(iso, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
     const read = `<p class="note morn-note"><b>Morning total</b> is the number to check before skiing: new snow in the 24 hours up to 5 am, the time and window of a morning snow report. It spans two calendar days: most of the day before, plus the hours after midnight. It is this forecast's figure for the zone, not the resort's report. Today's is what the gauge measured.</p>
@@ -506,8 +514,8 @@
     const trust = `<p class="note">Tested on ${sk['4'] ? sk['4'].n : ''} held-out days per lead (winters ${outlook.skill_seasons || ''}). Improvement over simply quoting the average for the time of year: day 4 ${lead('4')}, day 5 ${lead('5')}, day 6 ${lead('6')}, day 7 ${lead('7')}, day 8 ${lead('8')}, day 9 ${lead('9')}, day 10 ${lead('10')}. "Expected" is the chance of snow times how much would fall, so the days add up to the total. The models forecast 5 am to 5 am, the way the gauge record they learned from is cut, and that is what was tested and what the Score tab grades: it is the morning total. Calendar days are re-cut from those by when the snow is forecast to fall (hour by hour for the first days, in six-hour steps after), and that re-cut has not been tested on its own. Past day 3 the forecast draws on the GEFS ensemble, the European (ECMWF) ensemble and the National Blend. It usually sits below the Blend's own figure on a snowy day: over six winters, when the Blend called for 0.30 to 0.45 in of water four to six days out, the gauge averaged 0.27 and nothing fell on almost a quarter of those days.</p>
       <p class="note">Days past the third have no temperature profile: snow level and density there are estimated from the 700 mb temperature alone, and zones differ only by the long-term pattern.</p>`;
     // The chart and the days come first; how to read them and how far to trust them open on request.
-    el.innerHTML = `<div class="why"><h2>${zname}, next 10 days</h2>
-      <p class="note">Updated ${hour(outlook.updated)}, next about ${hour(outlook.next_update)}.${tenOK() ? ' Tap a day to see it on the map.' : ''}</p>
+    el.innerHTML = `<div class="why"><h2>${zname}, next ${days.length} days</h2>
+      <p class="note">Updated ${hour(outlook.updated)}, next about ${hour(outlook.next_update)}.${tenOK() ? ' Tap a day to see it on the map.' : ''}${tenWhole() ? '' : ' Days that are over are left out; the 10-day total and a new last day come with the next update.'}</p>
       ${chart}${blocks}<div class="key" style="margin-top:10px"><span><i class="t"></i>10th to 90th percentile range</span><span>change is since a day ago</span></div>${all}${rows}
       <div class="folds">${fold('ten-read', 'How to read this', read)}${fold('ten-trust', 'How far to trust it', trust)}</div></div>`;
     el.querySelectorAll('[data-day]').forEach(b => { b.onclick = () => { if (tenOK()) enterTen(+b.dataset.day); }; });
@@ -599,8 +607,8 @@
     const col = Math.floor((a * p.lng + b * p.lat + c + 0.5) / ogrid.step), row = Math.floor((d * p.lng + e * p.lat + f + 0.5) / ogrid.step);
     const i = col < 0 || row < 0 || col >= ogrid.cols || row >= ogrid.rows ? undefined : oIndex.get(row * ogrid.cols + col);
     if (i === undefined) return null;
-    const rows = outlook.days.filter(x => x.available).map(x => { const v = ogrid['d' + pad(x.day)][i] / ogrid.scale; const lead = x.lead_lo_ratio != null; return { d: x, e: v, lo: v * x.low_ratio, hi: Math.max(v * x.high_ratio, v), mlo: v * (lead ? x.lead_lo_ratio : x.mid_lo_ratio || 0), mhi: v * (lead ? x.lead_hi_ratio : x.mid_hi_ratio || 0) }; });
-    const sum = rows.reduce((t, r) => t + r.e, 0), T = outlook.total;               // the expected amounts add up to the total
+    const rows = tenDays().map(x => { const v = ogrid['d' + pad(x.day)][i] / ogrid.scale; const lead = x.lead_lo_ratio != null; return { d: x, e: v, lo: v * x.low_ratio, hi: Math.max(v * x.high_ratio, v), mlo: v * (lead ? x.lead_lo_ratio : x.mid_lo_ratio || 0), mhi: v * (lead ? x.lead_hi_ratio : x.mid_hi_ratio || 0) }; });
+    const sum = rows.reduce((t, r) => t + r.e, 0), T = tenTotal();               // the expected amounts add up to the total
     return { rows, total: T ? { e: sum, lo: sum * T.low_ratio, hi: sum * T.high_ratio, mlo: sum * (T.mid_lo_ratio || 0), mhi: sum * (T.mid_hi_ratio || 0) } : null };
   }
 

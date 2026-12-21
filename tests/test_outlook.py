@@ -67,6 +67,45 @@ def test_day_one_starts_at_the_latest_5_am():
     assert outlook.reference(pd.Timestamp("2026-11-24 11:40")) == pd.Timestamp("2026-11-23 12:00")
 
 
+def ten_starts(ref: str) -> list[pd.Timestamp]:
+    return [pd.Timestamp(ref) + pd.Timedelta(days=k) for k in range(outlook.DAYS)]
+
+
+def test_a_run_is_read_as_far_as_the_last_day_needs():
+    # each day's inputs include the total for the day after it: the 06z run read after 5 am has to reach six hours further
+    today = ten_starts("2026-12-21 12:00")
+    assert outlook.reach(pd.Timestamp("2026-12-21 12:00"), today) == 264
+    assert outlook.reach(pd.Timestamp("2026-12-21 06:00"), today) == 270
+    assert outlook.reach(pd.Timestamp("2026-12-21 18:00"), today) == 264      # needs 258: never less than the archive keeps
+    assert outlook.reach(pd.Timestamp("2026-12-21 06:00"), ten_starts("2026-12-20 12:00")) == 264
+    assert outlook.reach(pd.Timestamp("2026-12-21 06:00")) == 264
+
+
+def test_after_5_am_the_list_starts_today_on_the_run_that_is_out_far_enough(monkeypatch):
+    asked = []
+    monkeypatch.setattr(outlook, "complete", lambda run, last=264: asked.append((run, last)) or run.hour == 6)
+    now = pd.Timestamp("2026-12-21 12:50")                     # the early-morning refresh: 5:50 am, the 12z run hours away
+    starts = ten_starts(str(outlook.reference(now)))
+    assert starts[0] == pd.Timestamp("2026-12-21 12:00") and starts[-1] == pd.Timestamp("2026-12-30 12:00")
+    assert outlook.newest_run(now, starts) == pd.Timestamp("2026-12-21 06:00")
+    assert asked == [(pd.Timestamp("2026-12-21 12:00"), 264), (pd.Timestamp("2026-12-21 06:00"), 270)]
+
+
+def test_day_ten_of_that_run_needs_the_extra_six_hours():
+    d = run_dict()                                             # as the archive keeps a run: to 264 hours
+    cut = extended.window_features(d, 1, 1, 222)               # day 10 from 06z: hours 222 to 246
+    assert cut is not None and cut["lead_day"] == 10 and not np.isfinite(cut["gefs_mean_next"])
+    for name, value in (("mean", 0.0), ("spread", 3.0), ("t700", 265.0)):
+        d[f"{name}_270"] = np.full((3, 4), value)
+    assert np.isfinite(extended.window_features(d, 1, 1, 222)["gefs_mean_next"])
+
+
+def test_the_early_morning_refresh_is_announced_for_after_5_am():
+    assert outlook.next_refresh(pd.Timestamp("2026-12-21 00:00")) == pd.Timestamp("2026-12-21 12:45")
+    assert outlook.next_refresh(pd.Timestamp("2026-12-21 06:00")) == pd.Timestamp("2026-12-21 17:40")
+    assert outlook.next_refresh(pd.Timestamp("2026-12-20 18:00")) == pd.Timestamp("2026-12-21 05:40")
+
+
 def test_log_keeps_only_true_long_leads_and_never_overwrites(tmp_path):
     run = pd.Timestamp("2026-11-24 06:00")
     base = {"q10": 0.0, "q50": 0.1, "q90": 0.4, "mean": 0.15, "p_wet": 0.2, "raw": 0.12, "lead_day": 4, "per_inch": 14.0}

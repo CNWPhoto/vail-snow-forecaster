@@ -15,7 +15,7 @@ Nothing needs to run at home. GitHub Actions (`.github/workflows/forecast.yml`) 
 | Job | When (UTC) |
 |---|---|
 | Daily map, zones, wind loading, scorecard, base depth | 17:50 |
-| 10-day outlook and base depth | 05:55, 11:55, 20:15, 23:55 |
+| 10-day outlook and base depth | 05:55, 12:50, 20:15, 23:55 |
 | Evening alert | 04:45 |
 | 5 am alert (what the gauge measured overnight) | 12:05 |
 

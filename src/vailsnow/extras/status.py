@@ -11,7 +11,7 @@ import pandas as pd
 
 from ..resort import data_dir, web_data_dir
 
-JOBS = {"forecast": "map, zones, lifts, first chair, scorecard: 10:45 am", "outlook": "10-day outlook: 4:55 and 10:55, am and pm",
+JOBS = {"forecast": "map, zones, lifts, first chair, scorecard: 10:45 am", "outlook": "10-day outlook: 10:55 pm, 5:50 am, 1:15 pm and 4:55 pm",
         "evening": "evening alert: 9:45 pm", "morning": "5 am alert: 5:05 am"}
 STALE_H = {"forecast": 30, "outlook": 9, "scorecard": 30}
 

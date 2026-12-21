@@ -4,6 +4,9 @@ Days the high-resolution forecast covers (normally the first three) are taken fr
 come from the newest complete GEFS run through the long-range model (`model/extended.py`). GEFS
 runs four times a day and its 10-day files are complete about 5.5 hours after each run, so the
 outlook can be refreshed at about 10:40 pm, 4:40 am, 10:40 am and 4:40 pm Mountain Standard Time.
+The early-morning refresh waits until just after 5 am instead: day 1 is the day of the latest
+5 am, so a refresh at 4:55 would rebuild the list starting on a day about to end, and nothing
+would move it on until the late-morning forecast.
 
 Every refresh is logged. For each day the file carries the earlier forecasts made for it, so
 the map can show how the call has moved, and the scorecard later sets each one against the gauge.
@@ -53,20 +56,38 @@ def now_utc() -> pd.Timestamp:
     return pd.Timestamp.now(tz="UTC").tz_localize(None)
 
 
-def complete(run: pd.Timestamp) -> bool:
+def reach(run: pd.Timestamp, starts: list[pd.Timestamp] | None = None) -> int:
+    """How many hours into `run` the outlook reads. Each day's inputs include the total for the day
+    after it, so that is to the end of the day after the last one: 264 hours for a 12z run read the
+    same day, 270 for the 06z run read after 5 am, when day 1 has moved on. Never less than the
+    archive keeps, so the other runs are read as before."""
+    if not starts:
+        return archive.LONG_LAST
+    need = int((starts[-1] + pd.Timedelta(days=2) - run) / pd.Timedelta(hours=1))
+    return max(archive.LONG_LAST, CYCLE_H * -(-need // CYCLE_H))
+
+
+def complete(run: pd.Timestamp, last: int = archive.LONG_LAST) -> bool:
     """True once the run's last file needed here has been published."""
-    url = f"{archive.GEFS}/gefs.{run:%Y%m%d}/{run:%H}/atmos/pgrb2ap5/geavg.t{run:%H}z.pgrb2a.0p50.f{archive.LONG_LAST:03d}.idx"
+    url = f"{archive.GEFS}/gefs.{run:%Y%m%d}/{run:%H}/atmos/pgrb2ap5/geavg.t{run:%H}z.pgrb2a.0p50.f{last:03d}.idx"
     return archive.path("gefs_240", run).exists() or grib.get(url, optional=True) is not None
 
 
-def newest_run(now: pd.Timestamp) -> pd.Timestamp:
-    """The newest of the four daily GEFS runs whose 10-day files are all out."""
+def newest_run(now: pd.Timestamp, starts: list[pd.Timestamp] | None = None) -> pd.Timestamp:
+    """The newest of the four daily GEFS runs whose files are all out, as far as the days in `starts` need."""
     run = now.floor(f"{CYCLE_H}h")
     for _ in range(8):
-        if complete(run):
+        if complete(run, reach(run, starts)):
             return run
         run -= pd.Timedelta(hours=CYCLE_H)
     raise RuntimeError("no complete GEFS run in the last two days")
+
+
+def next_refresh(run: pd.Timestamp) -> pd.Timestamp:
+    """About when the outlook is next rebuilt: when the run after `run` is all out, except that the
+    early-morning refresh waits for 5 am (12z) to pass and the gauge's 5 am reading to arrive."""
+    due = run + pd.Timedelta(hours=CYCLE_H + 5, minutes=40)
+    return due.normalize() + pd.Timedelta(hours=12, minutes=45) if due.hour == 11 else due
 
 
 def reference(now: pd.Timestamp) -> pd.Timestamp:
@@ -265,8 +286,13 @@ def day_wind(w: dict | None, r: int, c: int, first_hour: int) -> tuple[float, fl
 
 def ensemble_days(resort: Resort, run: pd.Timestamp, starts: list[pd.Timestamp]) -> dict[pd.Timestamp, dict]:
     """The long-range model's forecast for each target day a GEFS run can reach."""
-    status = archive.fetch_gefs_long(run, first=6)
+    last = reach(run, starts)
+    status = archive.fetch_gefs_long(run, first=6, last=last)
     d = archive.load("gefs_240", run)
+    if status == "have" and d is not None and last > archive.LONG_LAST and f"mean_{last:03d}" not in d:
+        archive.path("gefs_240", run).unlink()                # kept by an earlier refresh that did not need to read as far
+        status = archive.fetch_gefs_long(run, first=6, last=last)
+        d = archive.load("gefs_240", run)
     if status == "absent" or d is None:
         return {}
     target = next(s for s in resort.snotel if s.get("target"))
@@ -530,8 +556,9 @@ def write_map(resort: Resort, cells: dict, fields: dict[int, dict], total: dict 
 def build(resort: Resort | None = None, now: pd.Timestamp | None = None, write: bool = True) -> dict:
     resort = resort or load_resort()
     now = now or now_utc()
-    ref, run = reference(now), newest_run(now)
+    ref = reference(now)
     starts = [ref + pd.Timedelta(days=k) for k in range(DAYS)]
+    run = newest_run(now, starts)
     ens = ensemble_days(resort, run, starts)
     logged = append(log_entries(run, ens, now_utc())) if write else 0
     main = main_forecast(starts)
@@ -649,7 +676,7 @@ def build(resort: Resort | None = None, now: pd.Timestamp | None = None, write: 
     european_runs = sorted({e["european_run"] for e in ens.values() if e.get("european_run") and np.isfinite(e.get("european", np.nan))})
     out = {"resort": resort.name, "headline_zone": head, "updated": now.isoformat(timespec="minutes"), "ensemble_run": run.isoformat(),
            "blend_run": blend_runs[-1] if blend_runs else None, "european_run": european_runs[-1] if european_runs else None,
-           "next_update": (run + pd.Timedelta(hours=CYCLE_H + 5, minutes=40)).isoformat(timespec="minutes"), "reference": ref.isoformat(),
+           "next_update": next_refresh(run).isoformat(timespec="minutes"), "reference": ref.isoformat(),
            "days": days, "blocks": blocks, "total": total, "map": bool(write and fields), "map_lead": bool(write and fields), "zones": [{"id": z["id"], "name": z["name"]} for z in zones],
            "skill": {k: {x: v[x] for x in ("skill_pct", "mae", "average_for_the_month_mae", "inside_10_90_pct", "n")} for k, v in skill["by_lead"].items()},
            "skill_blocks": skill["blocks"], "skill_seasons": f"{skill['seasons'][0] - 1} to {skill['seasons'][1]}", "wet_day_in": skill["wet_day_in"], "logged": logged,

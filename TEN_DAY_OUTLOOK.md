@@ -79,6 +79,8 @@ Snow is now the lead number everywhere. The Why tab, the Score tab and the analo
 
 > **Update, evening of 2026-11-24.** The jobs now run on GitHub Actions (`.github/workflows/forecast.yml`), not on the Mac; the Mac schedule was removed. Times are close to the table below: map at 10:50 am, 10-day outlook at 10:55 pm, 4:55 am, 1:15 pm (after the afternoon Blend) and 4:55 pm, alerts at 9:45 pm and 5:05 am, all Mountain Standard Time. GitHub starts scheduled jobs late when it is busy, sometimes by several minutes to an hour. Each job ran once there with no error.
 
+> **Update, 2026-12-21.** The early-morning refresh moved from 4:55 am to about 5:50 am. Day 1 of the list is the day of the latest 5 am, so a refresh five minutes before 5 rebuilt the list starting on a day about to end, and the page led with yesterday until the map forecast at 10:50 am. After 5 am the list starts on today: its first two days come from yesterday's map forecast (its days 2 and 3), the rest from the ensemble, and today's morning total is what the gauge measured. That refresh reads the 06z ensemble run six hours further out than the others (270 hours, not 264) to fill day 10, which is six hours past the longest lead the days 4 to 10 model was tested on. The page also leaves out any day that is already over, so between midnight and that refresh it shows nine days and no 10-day total.
+
 Four scheduled jobs were installed on this Mac on 2026-11-24 (`deploy/install_schedule.sh`), and each ran once under the scheduler with no error. `uv run vailsnow status` shows when each piece last updated.
 
 | Piece | Updates | Ready (Mountain Standard Time) | Why then |
